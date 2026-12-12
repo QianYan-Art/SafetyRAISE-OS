@@ -42,8 +42,10 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
   }
 
   async function openEvidenceSection() {
-    await panel.getByRole("tab", { name: /^补充材料/ }).click();
-    await panel.locator(".report-evidence-section").waitFor({ state: "visible" });
+    await selectStage("核对事实");
+    const summary = factsHost.getByRole("button", {name:/补充文字证据/});
+    if (await summary.getAttribute("aria-expanded") !== "true") await summary.click();
+    await factsHost.locator(".report-evidence-section").waitFor();
   }
 
   async function assertStageLayout(selector, label) {
@@ -132,8 +134,8 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
   await sessionButton.press("Enter");
   await waitUntil(async () => (await sessionButton.getAttribute("aria-current")) === "true");
   assert.equal(await sessionButton.getAttribute("aria-current"), "true");
-  await waitUntil(async () => (await page.locator(".integrated-report").count()) === 1);
-  assert.equal(await page.locator(".integrated-report").count(), 1);
+  await reportHost.locator("section.integrated-report").waitFor({state:"attached"});
+  assert.equal(await reportHost.locator("section.integrated-report").count(), 1);
   results.push("档案抽屉内会话按钮支持原生键盘进入，并标识当前会话");
 
   await selectStage("核对事实");
@@ -145,29 +147,33 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
   await selectStage("查看报告");
   await panel.waitFor({ state: "visible" });
   await openEvidenceSection();
-  await panel.getByLabel("材料来源", { exact: true }).fill("合成现场记录");
-  await panel.getByLabel("页码或位置", { exact: true }).fill("第1页");
-  await panel.getByLabel("补充内容", { exact: true }).fill("仅工程验证：道路干燥。");
-  await panel.getByLabel("已人工核实", { exact: true }).check();
-  await panel.getByRole("button", { name: "保存补充材料", exact: true }).click();
+  await factsHost.getByLabel("材料来源", { exact: true }).fill("合成现场记录");
+  await factsHost.getByLabel("页码或位置", { exact: true }).fill("第1页");
+  await factsHost.getByLabel("补充内容", { exact: true }).fill("仅工程验证：道路干燥。");
+  await factsHost.getByLabel("已人工核实", { exact: true }).check();
+  await factsHost.getByRole("button", {name: "确认事故信息并生成报告", exact:true}).click();
+  await factsHost.getByText(/补充证据尚未保存/).waitFor();
+  assert.equal(await factsHost.isVisible(), true);
+  assert.equal((await request(`${api}/api/v1/report-runs?session_id=${bootstrap.session_id}`, {headers})).runs.length, 0);
+  await factsHost.getByRole("button", { name: "保存补充材料", exact: true }).click();
   await waitUntil(async () => (await request(evidenceUrl, { headers })).records.length === 1);
-  await panel.getByRole("button", { name: "编辑", exact: true }).click();
-  await panel.getByLabel("补充内容", { exact: true }).fill("仅工程验证：道路湿滑。");
-  await panel.getByLabel("已人工核实", { exact: true }).uncheck();
-  await panel.getByRole("button", { name: "保存补充材料", exact: true }).click();
+  await factsHost.getByRole("button", { name: "编辑", exact: true }).click();
+  await factsHost.getByLabel("补充内容", { exact: true }).fill("仅工程验证：道路湿滑。");
+  await factsHost.getByLabel("已人工核实", { exact: true }).uncheck();
+  await factsHost.getByRole("button", { name: "保存补充材料", exact: true }).click();
   await waitUntil(async () => {
     const value = await request(evidenceUrl, { headers });
     return value.records[0]?.text.includes("湿滑") && value.records[0]?.verification_status === "unverified";
   });
-  await panel.getByRole("button", { name: "删除", exact: true }).click();
+  await factsHost.getByRole("button", { name: "删除", exact: true }).click();
   await waitUntil(async () => (await request(evidenceUrl, { headers })).records.length === 0);
-  results.push("查看报告阶段补充材料新增、修改核实状态、删除均经真实HTTP持久化");
+  results.push("核对事实阶段补充材料新增、修改核实状态、删除均经真实HTTP持久化");
 
   await selectStage("核对事实");
   const editor = factsHost.locator(".json-table-editor .value-input").first();
   await editor.fill("合成案例一：新三阶段确认后生成。");
   await editor.blur();
-  const confirm = factsHost.getByRole("button", { name: "确认事故信息并生成报告", exact: true });
+  const confirm = factsHost.getByRole("button", { name: /^确认(事故信息并生成报告|事实并生成新报告)$/ });
   await confirm.click();
   await waitForReportStatus("报告已完成");
   let runs = await request(`${api}/api/v1/report-runs?session_id=${bootstrap.session_id}`, { headers });
@@ -209,9 +215,8 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
     await page.setViewportSize(viewport);
     await selectStage("核对事实");
     await assertStableLayout(viewport, `integrated-${viewport.width}.png`);
-    await panel.getByRole("tab", { name: /^补充材料/ }).click();
-    await assertStageLayout(".report-stage-host", "查看报告补证展开");
-    await panel.getByRole("tab", { name: "报告正文" }).click();
+    await openEvidenceSection();
+    await assertStageLayout(".facts-stage-host", "核对事实补证展开");
   }
 
   async function startReportRun(value) {
@@ -219,7 +224,7 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
     const currentEditor = factsHost.locator(".json-table-editor .value-input").first();
     await currentEditor.fill(value);
     await currentEditor.blur();
-    await factsHost.getByRole("button", { name: "确认事故信息并生成报告", exact: true }).click();
+    await factsHost.getByRole("button", { name: /^确认(事故信息并生成报告|事实并生成新报告)$/ }).click();
   }
 
   let releaseFactsCancel;
@@ -262,7 +267,7 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
   try {
     await startReportRun("合成案例四：在查看报告阶段停止。");
     await selectStage("查看报告");
-    const reportStop = panel.locator(".integrated-report-toolbar button.report-danger");
+    const reportStop = panel.getByRole("button", {name: /^(停止生成|正在停止)$/});
     await waitUntil(async () => (await reportStop.isVisible()) && !(await reportStop.isDisabled()));
     assert.equal(await factsHost.isVisible(), false);
     await reportStop.click();
@@ -412,7 +417,8 @@ export async function verifyIntegratedReport({ page, bootstrap, api, output, res
     "全部资料", "事故参与方总体概况和损坏照片", "视频", "损伤信息照片",
     "车辆外部及外部损伤情况", "车辆内部及内部损伤情况", "其它信息", "现场", "隐私处理与截图",
   ]);
-  assert.match(await materials.locator(".materials-add-destination").innerText(), /事故概况/);
+  assert.equal(await materials.getByLabel("上传分类").locator("option:checked").innerText(), "自动分类");
+  assert.match(await materials.locator(".materials-media-item").first().innerText(), /事故概况/);
   await materials.getByRole("button", { name: "列表视图", exact: true }).click();
   assert.equal(await materials.locator(".materials-media-grid.is-list").count(), 1);
   await materials.getByRole("button", { name: "缩略图视图", exact: true }).click();

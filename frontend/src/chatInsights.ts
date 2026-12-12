@@ -1,7 +1,27 @@
 import type {
+  ChatMessage,
   GenerateInputFromUploadResponse,
   GenerateReportResponse,
 } from "./types";
+
+export const KNOWLEDGE_MESSAGE_PREFIX = "### 首轮知识库片段（节选）";
+export const AGENTIC_MESSAGE_PREFIX = "### Agentic RAG 新增片段（节选）";
+
+/** 保留普通消息的相对位置，在第一条检索消息处按首轮、补充依次归并。 */
+export function normalizeKnowledgeMessageOrder(messages: ChatMessage[]): ChatMessage[] {
+  const initial: ChatMessage[] = [];
+  const extra: ChatMessage[] = [];
+  const other: ChatMessage[] = [];
+  let first = -1;
+  for (const message of messages) {
+    const text = message.kind === "markdown" ? message.content : "";
+    if (text.startsWith(KNOWLEDGE_MESSAGE_PREFIX)) initial.push(message);
+    else if (text.startsWith(AGENTIC_MESSAGE_PREFIX)) extra.push(message);
+    else { other.push(message); continue; }
+    if (first < 0) first = other.length;
+  }
+  return first < 0 ? messages : [...other.slice(0, first), ...initial, ...extra, ...other.slice(first)];
+}
 
 function prettyJson(payload: unknown): string {
   return JSON.stringify(payload, null, 2);
@@ -62,7 +82,7 @@ export function formatKnowledgeSnippetsMarkdown(
   }
   const initialQuery = String(retrievalMeta.initial_query ?? retrievalMeta.last_query ?? "").trim();
   return [
-    "### 首轮知识库片段（节选）",
+    KNOWLEDGE_MESSAGE_PREFIX,
     ...(initialQuery ? [`- 检索主题：${truncateText(initialQuery, 90)}`] : []),
     ...safeSnippets.slice(0, 4).flatMap((snippet, index) => {
       const title = snippet.title || snippet.id || `片段 ${index + 1}`;
@@ -87,7 +107,7 @@ export function formatAgenticRoundsMarkdown(rounds: GenerateReportResponse["agen
     return "";
   }
   return [
-    "### Agentic RAG 新增片段（节选）",
+    AGENTIC_MESSAGE_PREFIX,
     ...safeRounds.slice(0, 3).flatMap((round) => {
       const safeSnippets = round.snippets ?? [];
       return [

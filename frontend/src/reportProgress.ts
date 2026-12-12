@@ -3,6 +3,7 @@ import type { ReportRunEvent } from "./types";
 export type ReportProgressState = "running" | "done" | "error";
 
 export interface ReportProgressStep {
+  phase?: "write" | "review" | "candidate" | "reviewed";
   key: string;
   label: string;
   state: ReportProgressState;
@@ -55,7 +56,11 @@ export function summarizeReportProgress(events: ReportRunEvent[], active: boolea
     // 同一步骤的连续模型调用合并显示，避免工具往返把列表刷得过长。
     if (!instant && last && last.endedAt === null && last.label === label) return;
     close(at);
-    steps.push({ key: `${event.seq}`, label, state, startedAt: at, endedAt: instant ? at : null });
+    const phase = event.type === "review" ? "reviewed"
+      : event.type === "checkpoint" && event.data?.step === "candidate" ? "candidate"
+      : event.type === "request" && event.data?.role === "generator" ? "write"
+      : event.type === "request" && event.data?.role === "reviewer" ? "review" : undefined;
+    steps.push({ phase, key: `${event.seq}`, label, state, startedAt: at, endedAt: instant ? at : null });
   };
   for (const event of events) {
     const data = event.data ?? {};

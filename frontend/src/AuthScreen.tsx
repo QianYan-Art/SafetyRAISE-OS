@@ -1,3 +1,4 @@
+import { Route } from "lucide-react";
 import { useId, useMemo, useState, type FormEvent } from "react";
 import "./auth-screen.css";
 
@@ -134,7 +135,6 @@ export function AuthScreen(props: AuthScreenProps) {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [localError, setLocalError] = useState("");
   const [notice, setNotice] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrorState>({});
   const [showPassword, setShowPassword] = useState(false);
@@ -143,15 +143,18 @@ export function AuthScreen(props: AuthScreenProps) {
   const headingId = `${idPrefix}-heading`;
 
   const passwordStrength = useMemo(() => resolvePasswordStrength(password), [password]);
-  const mergedError = localError || errorMessage;
   const copy = MODE_COPY[mode];
   const isRegister = mode === "register";
   const isDarkMode = themeMode === "dark";
   const themeLabel = isDarkMode ? "切换为浅色模式" : "切换为深色模式";
 
   function switchMode(next: AuthMode) {
+    if (loading || next === mode) return;
+    setPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setConfirmPassword("");
     setMode(next);
-    setLocalError("");
     setNotice("");
     setFieldErrors({});
     onClearError?.();
@@ -159,7 +162,7 @@ export function AuthScreen(props: AuthScreenProps) {
 
   function rejectField(field: FieldName, message: string) {
     setFieldErrors({ [field]: message });
-    setLocalError(message);
+    document.getElementById(`${idPrefix}-${field}`)?.focus();
   }
 
   function clearFieldError(field: FieldName) {
@@ -169,7 +172,7 @@ export function AuthScreen(props: AuthScreenProps) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loading) return;
-    setLocalError("");
+    onClearError?.();
     setNotice("");
     setFieldErrors({});
     const normalizedUsername = username.trim();
@@ -179,7 +182,7 @@ export function AuthScreen(props: AuthScreenProps) {
         username: normalizedUsername ? undefined : "请输入用户名。",
         password: normalizedPassword ? undefined : "请输入密码。",
       });
-      setLocalError("用户名和密码不能为空。");
+      document.getElementById(`${idPrefix}-${normalizedUsername ? "password" : "username"}`)?.focus();
       return;
     }
 
@@ -209,12 +212,12 @@ export function AuthScreen(props: AuthScreenProps) {
   const describedBy = (field: FieldName, hintId?: string) =>
     [fieldErrors[field] ? `${idPrefix}-${field}-error` : "", hintId ?? ""].filter(Boolean).join(" ") || undefined;
   const fieldError = (field: FieldName) =>
-    fieldErrors[field] ? <span id={`${idPrefix}-${field}-error`} className="auth-field-error">{fieldErrors[field]}</span> : null;
+    fieldErrors[field] ? <span id={`${idPrefix}-${field}-error`} role="alert" className="auth-field-error">{fieldErrors[field]}</span> : null;
 
   return (
     <div className={`auth-screen theme-${themeMode}`}>
       <section className="auth-brand" aria-label="系统介绍">
-        <span className="auth-brand-name">SafetyRAISE</span>
+        <span className="auth-brand-name"><Route size={22} aria-hidden />SafetyRAISE</span>
         <figure className="auth-scene">
           <SceneSketch />
           <figcaption>现场示意 · 比例 1:200</figcaption>
@@ -234,14 +237,14 @@ export function AuthScreen(props: AuthScreenProps) {
       <section className="auth-panel">
         <div className="auth-panel-bar">
           <button type="button" className="auth-theme-toggle" onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
-            {isDarkMode ? <MoonIcon /> : <SunIcon />}
+            {isDarkMode ? <SunIcon /> : <MoonIcon />}
           </button>
         </div>
 
         <form className="auth-form" aria-labelledby={headingId} noValidate onSubmit={(event) => void handleSubmit(event)}>
           <div className="auth-switch" role="group" aria-label="登录或注册">
-            <button type="button" aria-pressed={!isRegister} onClick={() => switchMode("login")}>登录</button>
-            <button type="button" aria-pressed={isRegister} onClick={() => switchMode("register")}>注册</button>
+            <button type="button" disabled={loading} aria-pressed={!isRegister} onClick={() => switchMode("login")}>登录</button>
+            <button type="button" disabled={loading} aria-pressed={isRegister} onClick={() => switchMode("register")}>注册</button>
           </div>
 
           <header className="auth-heading">
@@ -249,7 +252,7 @@ export function AuthScreen(props: AuthScreenProps) {
             <p>{copy.description}</p>
           </header>
 
-          {mergedError ? <div className="auth-message is-error" role="alert">{mergedError}</div> : null}
+          {errorMessage ? <div className="auth-message is-error" role="alert">{errorMessage}</div> : null}
           {notice ? <div className="auth-message is-info" role="status">{notice}</div> : null}
 
           <div className="auth-field">
@@ -260,6 +263,7 @@ export function AuthScreen(props: AuthScreenProps) {
               type="text"
               value={username}
               maxLength={20}
+              autoCapitalize="none" spellCheck={false} placeholder="请输入用户名"
               autoComplete="username"
               aria-invalid={Boolean(fieldErrors.username)}
               aria-describedby={describedBy("username", isRegister ? `${idPrefix}-username-hint` : undefined)}
@@ -279,7 +283,7 @@ export function AuthScreen(props: AuthScreenProps) {
                 type="text"
                 value={displayName}
                 maxLength={48}
-                autoComplete="organization"
+                placeholder="选填" autoComplete="organization"
                 onChange={(event) => setDisplayName(event.target.value)}
                 disabled={loading}
               />
@@ -290,7 +294,7 @@ export function AuthScreen(props: AuthScreenProps) {
             <div className="auth-field-head">
               <label htmlFor={`${idPrefix}-password`}>密码</label>
               {isRegister ? null : (
-                <button type="button" className="auth-link" onClick={() => { setLocalError(""); setNotice("暂不支持自助找回密码，请联系管理员重置。"); }} disabled={loading}>
+                <button type="button" className="auth-link" onClick={() => { onClearError?.(); setNotice("暂不支持自助找回密码，请联系管理员重置。"); }} disabled={loading}>
                   忘记密码？
                 </button>
               )}
@@ -300,7 +304,7 @@ export function AuthScreen(props: AuthScreenProps) {
                 id={`${idPrefix}-password`}
                 className="auth-input"
                 type={showPassword ? "text" : "password"}
-                value={password}
+                placeholder={isRegister ? "设置登录密码" : "请输入密码"} value={password}
                 maxLength={64}
                 autoComplete={isRegister ? "new-password" : "current-password"}
                 aria-invalid={Boolean(fieldErrors.password)}
@@ -334,13 +338,13 @@ export function AuthScreen(props: AuthScreenProps) {
 
           {isRegister ? (
             <div className="auth-field">
-              <label htmlFor={`${idPrefix}-confirm-password`}>确认密码</label>
+              <label htmlFor={`${idPrefix}-confirmPassword`}>确认密码</label>
               <div className="auth-input-wrap">
                 <input
-                  id={`${idPrefix}-confirm-password`}
+                  id={`${idPrefix}-confirmPassword`}
                   className="auth-input"
                   type={showConfirmPassword ? "text" : "password"}
-                  value={confirmPassword}
+                  placeholder="再次输入密码" value={confirmPassword}
                   maxLength={64}
                   autoComplete="new-password"
                   aria-invalid={Boolean(fieldErrors.confirmPassword)}
@@ -363,7 +367,7 @@ export function AuthScreen(props: AuthScreenProps) {
             </div>
           ) : null}
 
-          <button type="submit" className="btn-primary auth-submit" disabled={loading}>
+          <button type="submit" className="btn-primary auth-submit" aria-busy={loading} disabled={loading}>
             {loading ? (
               <span className="auth-submit-content">
                 <span className="spinner" aria-hidden="true" />

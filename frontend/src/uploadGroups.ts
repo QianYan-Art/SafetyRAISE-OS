@@ -226,6 +226,43 @@ export function validatePendingUploadSelection(
   return { blockingMessage: null, noticeMessage: null };
 }
 
+// 只用于前端选择上传目标，不写入提交给后端的分类清单。
+export const AUTO_DESTINATION = "auto";
+
+export function prepareUploadBatch(
+  groups: PendingUploadGroupState[], destination: string, files: File[],
+  limits: PublicAppConfig["upload_limits"],
+) {
+  const batches = new Map<string, File[]>();
+  for (const file of files) {
+    const id = destination === AUTO_DESTINATION
+      ? detectClientMediaType(file) === "video" ? "accident_videos" : "accident_overview"
+      : destination;
+    const batch = batches.get(id) ?? [];
+    batch.push(file);
+    batches.set(id, batch);
+  }
+  let next = groups;
+  for (const [id, batch] of batches) {
+    const { blockingMessage } = validatePendingUploadSelection(next, id, batch, limits);
+    if (blockingMessage) return {groups, error: blockingMessage};
+    next = appendPendingFiles(next, id, batch);
+  }
+  return {groups: next, error: null};
+}
+
+export function reclassifyMaterial(
+  groups: PendingUploadGroupState[], from: string, itemId: string, to: string,
+  limits: PublicAppConfig["upload_limits"],
+) {
+  const item = groups.find(group => group.id === from)?.items.find(value => value.id === itemId);
+  if (!item) return {groups, error: "未找到待调整的资料。"};
+  const remaining = removePendingUploadItem(groups, from, itemId);
+  const {blockingMessage} = validatePendingUploadSelection(remaining, to, [item.file], limits);
+  if (blockingMessage) return {groups, error: blockingMessage};
+  return {groups: remaining.map(group => group.id === to ? {...group, items: [...group.items, item]} : group), error: null};
+}
+
 export function buildGroupedUploadPayload(groups: PendingUploadGroupState[]) {
   const files: File[] = [];
   const items: Array<{

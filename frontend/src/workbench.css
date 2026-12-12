@@ -131,3 +131,15 @@
 @media (prefers-reduced-motion: reduce) {
   .safety-workbench *, .safety-workbench *::before, .safety-workbench *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.fact-differences {
+  margin-block: 12px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.fact-differences summary { cursor: pointer; font-weight: 600; }
+.fact-differences div { margin-top: 12px; }
+.fact-differences p { margin: 4px 0; white-space: pre-wrap; }

@@ -1,7 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { safeMarkdownComponents, safeMarkdownUrlTransform } from "./markdownSafety";
+import { ReportMarkdown } from "./ReportMarkdown";
 
 import {
   ApiError,
@@ -22,7 +20,6 @@ import {
 } from "./api";
 import { JsonTableEditor } from "./JsonTableEditor";
 import type {
-  AuthorizeReportRunPayload,
   ReportAuthorizationPreview,
   ReportEvidenceRecord,
   ReportExportFormat,
@@ -32,7 +29,9 @@ import type {
   ReportRunEvent,
   ReportRunView,
 } from "./types";
-import { normalizeMarkdownForDisplay } from "./markdown";
+import {
+  buildAuthorizationPayload, createEmptyEvidenceRecord, createEvidenceId, parseAccidentData, RUN_TERMINAL_STATES,
+} from "./reportRun";
 
 const RUN_STATUS_LABELS: Record<string, string> = {
   queued: "待执行",
@@ -50,8 +49,6 @@ const RUN_STATUS_LABELS: Record<string, string> = {
   budget_exhausted: "预算耗尽",
 };
 
-export const RUN_TERMINAL_STATES = new Set(["published", "needs_review", "cancelled", "failed", "budget_exhausted"]);
-
 const EVIDENCE_KIND_LABELS: Record<ReportEvidenceRecord["kind"], string> = {
   observation: "现场观察",
   statement: "当事人陈述",
@@ -66,66 +63,6 @@ const VERIFICATION_STATUS_LABELS: Record<ReportEvidenceRecord["verification_stat
 };
 
 const REPORT_RUN_EVENT_LIMIT = 100;
-
-export function createEvidenceId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (character) => {
-    const random = Math.floor(Math.random() * 16);
-    const value = character === "x" ? random : (random & 0x3) | 0x8;
-    return value.toString(16);
-  });
-}
-
-export function createEmptyEvidenceRecord(): ReportEvidenceRecord {
-  return {
-    evidence_id: createEvidenceId(),
-    text: "",
-    source_label: "",
-    source_locator: "",
-    kind: "observation",
-    verification_status: "unverified",
-    conflicts_with: [],
-    verification_note: "",
-    field_conflicts: [],
-  };
-}
-
-export function parseAccidentData(json: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    throw new Error("事故输入不是有效 JSON。");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("事故输入必须是非数组 JSON 对象。");
-  }
-  if (Object.keys(parsed as Record<string, unknown>).length === 0) {
-    throw new Error("事故输入不能为空对象。");
-  }
-  return parsed as Record<string, unknown>;
-}
-
-export async function createReportRunAfterDraftSave<T>(
-  persistDraft: () => Promise<void>,
-  createRun: () => Promise<T>,
-): Promise<T> {
-  await persistDraft();
-  return createRun();
-}
-
-export function buildAuthorizationPayload(
-  preview: ReportAuthorizationPreview,
-): AuthorizeReportRunPayload {
-  return {
-    snapshot_digest: preview.snapshot_digest,
-    endpoint_profile_digest: preview.endpoint_profile_digest,
-    approved_knowledge_manifest_digest: preview.approved_knowledge_manifest_digest,
-    confirmed: true,
-  };
-}
 
 export function canExecuteReportRun(run: ReportRunView, authorized: boolean): boolean {
   if (run.state !== "queued") {
@@ -710,15 +647,13 @@ export const ReportHarnessPanel = forwardRef<ReportHarnessPanelHandle, ReportHar
     try {
       updateAccidentJson(json);
       const accidentData = parseAccidentData(json);
-      const run = await createReportRunAfterDraftSave(
-        () => persistDraft(json),
-        () => createReportRun({
-          request_id: createEvidenceId(),
-          session_id: sessionId,
-          accident_data: accidentData,
-          evidence_revision: evidenceRevision,
-        }),
-      );
+      await persistDraft(json);
+      const run = await createReportRun({
+        request_id: createEvidenceId(),
+        session_id: sessionId,
+        accident_data: accidentData,
+        evidence_revision: evidenceRevision,
+      });
       setRuns((current) => upsertRun(current, run, true));
       setSelectedRunId(run.run_id);
       selectedRunIdRef.current = run.run_id;
@@ -1346,7 +1281,7 @@ export const ReportHarnessPanel = forwardRef<ReportHarnessPanelHandle, ReportHar
           <div className="harness-candidate-block">
             <div className="harness-subsection-heading"><div><strong>{selectedRun.state === "published" ? "已发布" : "候选稿"}</strong><span>{selectedRun.state === "published" ? "当前已发布版本" : "当前候选版本"}</span></div></div>
             <div className="harness-markdown markdown-report">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrlTransform} components={safeMarkdownComponents}>{normalizeMarkdownForDisplay(candidateMarkdown)}</ReactMarkdown>
+              <ReportMarkdown source={candidateMarkdown} />
             </div>
           </div>
         )}

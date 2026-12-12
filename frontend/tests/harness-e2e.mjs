@@ -292,9 +292,11 @@ try {
         return false;
       }
     });
-    // 档案导航为覆盖抽屉，抽屉内以铅笔按钮进入重命名。
+    // 档案导航为覆盖抽屉，抽屉内经更多操作进入重命名。
     await openArchive(page);
-    await page.locator(`[data-session-id="${bootstrap.session_id}"] .session-rename-button`).click();
+    const archiveItem = page.locator(`[data-session-id="${bootstrap.session_id}"]`);
+    await archiveItem.getByRole("button", { name: /^更多操作 / }).click();
+    await archiveItem.getByRole("button", { name: "重命名", exact: true }).click();
     const titleEditor = page.locator(`[data-session-id="${bootstrap.session_id}"] input`).first();
     await titleEditor.fill("并发普通重命名");
     await titleEditor.press("Tab");

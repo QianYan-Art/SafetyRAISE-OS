@@ -557,14 +557,102 @@ describe("IntegratedReport 真实组件交互", () => {
     expect(screen.getByText("law#0002 · 撰写模型、审查模型")).not.toBeNull();
   });
 
+  it("报告正文修复标题和表格，不修改代码示例或丢失核实提示", async () => {
+    const markdown = [
+      "```markdown", "待核实", "#事故报告", "##现场", "**天气：**晴", "",
+      "|材料|内容|", "|---|---|", "|记录|甲<br>乙|", "", "`<br>`", "```",
+    ].join("\n");
+    const value = run({report: {...run().report!, report_markdown: markdown}});
+    api.listReportRuns.mockResolvedValue({runs: [value], next_cursor: null});
+    api.fetchReportRun.mockResolvedValue(value);
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    await screen.findByRole("heading", {name:"事故报告", level:1});
+    expect(screen.getByText("待核实")).toBeTruthy();
+    expect(screen.getByRole("cell", {name:/甲\s+乙/})).toBeTruthy();
+    expect(screen.getByText("<br>")).toBeTruthy();
+  });
+
   it("重新生成时关联本档案最近一份报告以复用专家指导", async () => {
     const ref = createRef<IntegratedReportHandle>();
     api.listReportRuns.mockResolvedValue({ runs: [run({ run_id: "previous-run" })], next_cursor: null });
     api.createReportRun.mockImplementation(async () => run({ run_id: "new-run", state: "queued", state_version: 0 }));
     render(<IntegratedReport ref={ref} sessionId="session-1" onPersistDraft={vi.fn().mockResolvedValue(undefined)} onBusyChange={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("报告已完成"));
+    await userEvent.click(screen.getByRole("tab", {name: "专家指导意见"}));
     await act(async () => { await ref.current?.generate('{"事故类型":"追尾"}'); });
+    expect(screen.getByRole("tab", {name: "报告正文"}).getAttribute("aria-selected")).toBe("true");
     expect(api.createReportRun).toHaveBeenCalledWith(expect.objectContaining({ parent_run_id: "previous-run" }));
+  });
+
+  it("保留行内公式、独立公式和表格单元格换行", async () => {
+    const formula = String.raw`\[v = \frac{d}{t}\]`;
+    const value = run({report:{...run().report!,report_markdown:[
+      "项目 | 结果", "--- | ---:", "时间 | 甲<br>乙", "", "行内 \\(v_1 + v_2\\)", "", formula,
+    ].join("\n")}});
+    api.listReportRuns.mockResolvedValue({runs:[value]});
+    api.fetchReportRun.mockResolvedValue(value);
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    const cell = await screen.findByRole("cell", {name:/甲\s+乙/});
+    expect(cell.querySelector("br")).toBeTruthy();
+    expect(screen.getByText(formula)).toBeTruthy();
+    expect(screen.getByText("\\(v_1 + v_2\\)")).toBeTruthy();
+  });
+
+  it("取消切换历史保留反馈，离开正文再回来也保留", async () => {
+    api.listReportRuns.mockResolvedValue({runs:[run(),run({run_id:"second"})]});
+    api.fetchReportRun.mockImplementation(async id => run({run_id:id,formal_export_eligible:true}));
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    await screen.findByText("尚未填写");
+    await userEvent.click(screen.getByRole("radio",{name:"不可用"}));
+    await userEvent.type(screen.getByRole("textbox",{name:"具体意见"}),"待核对");
+    await userEvent.click(screen.getByRole("tab",{name:"专家指导意见"}));
+    await userEvent.click(screen.getByRole("tab",{name:"报告正文"}));
+    vi.spyOn(window,"confirm").mockReturnValue(false);
+    const menu = screen.getByRole("combobox",{name:"历史报告"}) as HTMLSelectElement;
+    await userEvent.selectOptions(menu,"second");
+    expect(menu.value).toBe("run-1");
+    expect(screen.getByDisplayValue("待核对")).toBeTruthy();
+  });
+
+  it("旧报告事件仍在网络途中时，新报告独立读取超过一万条进度", async () => {
+    const old = deferred<{ events: []; next_seq: number }>();
+    api.listReportRuns.mockResolvedValue({runs:[run(),run({run_id:"second"})]});
+    api.fetchReportRun.mockImplementation(async id => run({run_id:id,last_event_seq:id === "second" ? 10001 : 1}));
+    const started = deferred<void>();
+    api.fetchReportRunEvents.mockImplementation(async (id, {afterSeq,limit}) => {
+      if (id === "run-1") { started.resolve(); return old.promise; }
+      const events = Array.from({length:Math.min(limit,10001-afterSeq)}, (_, i) => {
+        const seq = afterSeq+i+1;
+        return {run_id:id, seq, state_version:seq, occurred_at:new Date(seq*1000).toISOString(),
+          type:seq===1 || seq===10001 ? "review" : "stage", data:{}};
+      });
+      return {events,next_seq:afterSeq+events.length};
+    });
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    const menu = await screen.findByRole("combobox",{name:"历史报告"});
+    await started.promise;
+    await userEvent.selectOptions(menu,"second");
+    await screen.findByText("共用时 2 小时 46 分");
+    await act(async () => old.resolve({events:[],next_seq:0}));
+    expect(screen.getByText("共用时 2 小时 46 分")).toBeTruthy();
+  });
+
+  it("历史游标重复时停止加载并允许重新读取", async () => {
+    api.listReportRuns.mockResolvedValue({runs:[run()],next_cursor:"same"});
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    await screen.findByRole("alert");
+    api.listReportRuns.mockResolvedValue({runs:[],next_cursor:null});
+    await userEvent.click(screen.getByRole("button",{name:"重新读取报告记录"}));
+    expect(await screen.findByText("尚未生成报告")).toBeTruthy();
+  });
+
+  it("载入下一页历史并保留最早报告编号", async () => {
+    api.listReportRuns.mockImplementation(async (_, options) => options?.cursor === "older"
+      ? {runs:[run({run_id:"first"})], next_cursor:null}
+      : {runs:[run({run_id:"last"})], next_cursor:"older"});
+    render(<IntegratedReport sessionId="session-1" onPersistDraft={vi.fn()} onBusyChange={vi.fn()} />);
+    const menu = await screen.findByRole("combobox", {name:"历史报告"});
+    expect((within(menu).getByRole("option", {name:/报告 1 ·/}) as HTMLOptionElement).value).toBe("first");
   });
 
   it("报告记录读取失败不阻止离开档案", async () => {

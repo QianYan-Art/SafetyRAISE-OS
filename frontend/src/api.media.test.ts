@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  authorizeChatSessionMedia, buildChatSessionLinkedArtifactAssetUrl,
+  fetchOriginalUploads, authorizeChatSessionMedia, buildChatSessionLinkedArtifactAssetUrl,
   clearChatSessionMediaAccess, generateInputFromUploads, login, persistAuthToken, register,
 } from "./api";
 
@@ -44,4 +44,19 @@ it("分组上传携带会话归属，不由浏览器传服务器文件路径", a
   const body = fetcher.mock.calls[0][1].body as FormData;
   expect(body.get("session_id")).toBe("session-1");
   expect(body.has("workspace_dir")).toBe(false);
+});
+
+it("追加材料只取原件，保留分组，原件缺失时中止", async () => {
+  const assets = [
+    {kind: "upload_image", asset_id: "1", category_id: "scene", file_name: "现场.jpg"},
+    {kind: "keyframe", asset_id: "2", category_id: "scene", file_name: "关键帧.jpg"},
+  ];
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/assets/1")
+    ? new Response("photo", { headers: {"Content-Type": "image/jpeg"} })
+    : new Response(JSON.stringify({assets})));
+  const files = await fetchOriginalUploads("demo", 1);
+  expect(files).toHaveLength(1);
+  expect(files[0].groupId).toBe("scene");
+  expect(files[0].file.name).toBe("现场.jpg");
+  await expect(fetchOriginalUploads("demo", 2)).rejects.toThrow("原始资料不完整");
 });

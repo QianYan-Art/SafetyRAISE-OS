@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { prepareUploadBatch, reclassifyMaterial, buildGroupedUploadPayload, AUTO_DESTINATION } from "./uploadGroups";
 import { MaterialsWorkspace } from "./MaterialsWorkspace";
 import type { PendingUploadGroupState, PendingUploadItem } from "./uploadGroups";
 import type { PublicAppConfig } from "./types";
@@ -127,7 +128,9 @@ describe("MaterialsWorkspace", () => {
     expect(screen.getByRole("button", { name: /^事故概况/ })).not.toBeNull();
     expect(screen.getByRole("button", { name: /^视频/ })).not.toBeNull();
     expect(screen.getByRole("button", { name: /^隐私处理/ })).not.toBeNull();
-    expect(screen.getByText("添加归类：")).not.toBeNull();
+    const destination = screen.getByRole("combobox", { name: "上传分类" });
+    expect(screen.getByText("图片归入事故概况，视频归入视频")).not.toBeNull();
+    await user.selectOptions(destination, "accident_overview");
     expect(screen.getAllByText("事故概况").length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole("button", { name: "添加资料到事故参与方总体概况和损坏照片" }));
@@ -140,17 +143,23 @@ describe("MaterialsWorkspace", () => {
   });
 
   it("按当前分类把拖放文件交给父级，并使用真实限额显示", () => {
-    const onDropFiles = vi.fn();
+    let submitted = createGroups();
+    const onDropFiles = (destination: string, files: File[]) => {
+      submitted = prepareUploadBatch(submitted, destination, files, limits).groups;
+    };
     const { container } = renderWorkspace(createGroups(), { onDropFiles });
     const droppedFile = new File(["drop"], "现场.png", { type: "image/png" });
     const surface = container.querySelector(".materials-surface");
 
     expect(surface).not.toBeNull();
     fireEvent.drop(surface as HTMLElement, {
-      dataTransfer: { files: [droppedFile], types: ["Files"] },
+      dataTransfer: { files: [droppedFile, new File(["v"], "路口.mp4")], types: ["Files"] },
     });
 
-    expect(onDropFiles).toHaveBeenCalledWith("accident_overview", [droppedFile]);
+    expect(buildGroupedUploadPayload(submitted).uploadManifest.items).toMatchObject([
+      {category_id:"accident_overview", original_name:"现场.png"},
+      {category_id:"accident_videos", original_name:"路口.mp4"},
+    ]);
     expect(screen.getByText("图片≤2.0 MB · 视频≤8.0 MB · 总量≤64 MB")).not.toBeNull();
   });
 
@@ -226,4 +235,22 @@ describe("MaterialsWorkspace", () => {
     expect(onRemove).not.toHaveBeenCalled();
     expect(onGenerate).not.toHaveBeenCalled();
   });
+});
+
+it("手动指定分类优先，改分类后提交清单只保留一份原文件", () => {
+  const video = new File(["clip"], "路口.mp4", {type:"video/mp4"});
+  const batch = prepareUploadBatch(createGroups(), "scene", [video], limits);
+  const item = batch.groups.find(group => group.id === "scene")!.items[0];
+  const moved = reclassifyMaterial(batch.groups, "scene", item.id, "accident_videos", limits);
+  const payload = buildGroupedUploadPayload(moved.groups);
+  expect(payload.files).toHaveLength(1);
+  expect(payload.files[0]).toBe(video);
+  expect(payload.uploadManifest.items).toMatchObject([{category_id:"accident_videos", group_sequence:1}]);
+});
+
+it("混合选择中视频超限时，不把同批图片留在待提交列表", () => {
+  const result = prepareUploadBatch(createGroups(), AUTO_DESTINATION,
+    [new File(["p"],"照片.jpg"), new File(["v"],"视频.mp4")], {...limits,max_videos_per_group:0});
+  expect(result.error).toContain("视频");
+  expect(buildGroupedUploadPayload(result.groups).files).toHaveLength(0);
 });

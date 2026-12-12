@@ -52,8 +52,8 @@
 
 .theme-dark {
   --color-text: #e4e6e9;
-  --color-text-muted: #a5abb4;
-  --color-text-subtle: #7d848d;
+  --color-text-muted: #b8c1cf;
+  --color-text-subtle: #a8b1bf;
   --color-surface: #202226;
   --color-surface-subtle: #292c31;
   --color-surface-muted: #31343a;
@@ -63,7 +63,7 @@
   --color-accent-hover: #3b76f0;
   --color-accent-soft: rgba(80, 130, 245, 0.16);
   --color-accent-line: rgba(110, 150, 245, 0.42);
-  --color-accent-text: #8fb3ff;
+  --color-accent-text: #a6c5ff;
   --color-success: #69c8a3;
   --color-success-soft: rgba(105, 200, 163, 0.14);
   --color-success-line: rgba(105, 200, 163, 0.34);

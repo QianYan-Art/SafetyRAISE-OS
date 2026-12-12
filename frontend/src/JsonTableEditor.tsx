@@ -3,6 +3,7 @@ import type { TextareaHTMLAttributes } from "react";
 import { Save } from "lucide-react";
 
 interface JsonTableEditorProps {
+  evidenceHostRef?: (node: HTMLDivElement | null) => void;
   initialJson: string;
   onConfirm: (validJsonString: string) => void | Promise<void>;
   onAutoSave?: (validJsonString: string) => void | Promise<void>;
@@ -77,6 +78,7 @@ function buildJsonString(data: Record<string, string>): string {
 }
 
 export function JsonTableEditor({
+  evidenceHostRef,
   initialJson,
   onConfirm,
   onAutoSave,
@@ -223,6 +225,12 @@ export function JsonTableEditor({
   return (
     <div>
       {renderError}
+      <div className="draft-table-region">
+        {onAutoSave && <div className="draft-save-controls" data-save={saveStatus}>
+          <span role="status" aria-live="polite">{saveStatus === "saved" ? "已保存" : saveStatus === "saving" ? "正在保存" : saveStatus === "failed" ? "保存失败，修改已保留" : "有未保存修改"}</span>
+          <small>事故信息离开输入框后自动保存</small>
+          <button type="button" className="btn-secondary" onMouseDown={event => event.preventDefault()} disabled={disabled || isConfirming || saveStatus === "saving" || saveStatus === "saved"} onClick={() => void handleBlur()}><Save size={15} />保存修改</button>
+        </div>}
       <table className="json-table-editor">
         <thead>
           <tr>
@@ -250,11 +258,9 @@ export function JsonTableEditor({
           ))}
         </tbody>
       </table>
+      </div>
+      {evidenceHostRef && <div ref={evidenceHostRef} className="facts-evidence integrated-report" />}
       <div className={`report-action-dock ${isGeneratingReport ? "is-generating" : ""}`}>
-        {onAutoSave && <div className="draft-save-controls">
-          <span role="status">{saveStatus === "saved" ? "已保存" : saveStatus === "saving" ? "正在保存" : saveStatus === "failed" ? "保存失败，修改已保留" : "有未保存修改"}</span>
-          <button type="button" className="btn-secondary" disabled={disabled || isConfirming || saveStatus === "saving" || saveStatus === "saved"} onClick={() => void handleBlur()}><Save size={15} />保存修改</button>
-        </div>}
         <button
           type="button"
           className="btn-danger report-stop-btn"

@@ -26,14 +26,14 @@ import {
   type MouseEvent,
 } from "react";
 
-import type { PendingUploadGroupState, PendingUploadItem } from "./uploadGroups";
+import { AUTO_DESTINATION, type PendingUploadGroupState, type PendingUploadItem } from "./uploadGroups";
 import type { PublicAppConfig } from "./types";
 import { useDialogFocus } from "./useDialogFocus";
 
 import "./MaterialsWorkspace.css";
 
 const ALL_GROUP_ID = "all";
-const DEFAULT_ADD_GROUP_ID = "accident_overview";
+
 
 const FRIENDLY_GROUP_LABELS: Readonly<Record<string, string>> = {
   accident_overview: "事故概况",
@@ -54,7 +54,10 @@ interface MaterialsWorkspaceProps {
   busy: boolean;
   onAdd: (groupId: string) => void;
   onDropFiles: (groupId: string, files: File[]) => void;
+  onReclassify?: (from: string, itemId: string, to: string) => string | null;
   onRemove: (groupId: string, itemId: string) => void;
+  blocked?: boolean;
+  supplement?: boolean;
   onGenerate: () => void;
 }
 
@@ -160,8 +163,13 @@ export function MaterialsWorkspace({
   onAdd,
   onDropFiles,
   onRemove,
+  onReclassify,
+  blocked,
+  supplement,
   onGenerate,
 }: MaterialsWorkspaceProps) {
+  const [destination, setDestination] = useState(AUTO_DESTINATION);
+  const [moveError, setMoveError] = useState("");
   const [activeGroupId, setActiveGroupId] = useState(ALL_GROUP_ID);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [isDragOver, setIsDragOver] = useState(false);
@@ -216,10 +224,11 @@ export function MaterialsWorkspace({
   const totalImages = allMaterials.filter((record) => record.item.mediaType === "image").length;
   const totalVideos = allMaterials.length - totalImages;
   const totalBytes = allMaterials.reduce((sum, record) => sum + record.item.sizeBytes, 0);
-  const addGroupId = activeGroupId === ALL_GROUP_ID ? DEFAULT_ADD_GROUP_ID : activeGroupId;
+  const addGroupId = activeGroupId === ALL_GROUP_ID ? destination : activeGroupId;
+  const automatic = addGroupId === AUTO_DESTINATION;
   const addGroup = orderedGroups.find((group) => group.id === addGroupId);
   const addGroupLabel = friendlyGroupLabel(addGroup, addGroupId);
-  const addGroupTitle = addGroup?.label ?? "事故参与方总体概况和损坏照片";
+  const addGroupTitle = automatic ? "自动分类（图片归入事故概况，视频归入视频）" : addGroup?.label ?? "";
   const activeTitle = activeGroupId === ALL_GROUP_ID ? "全部资料" : friendlyGroupLabel(activeGroup);
 
   useEffect(() => {
@@ -298,10 +307,10 @@ export function MaterialsWorkspace({
   }, [selectedRecord]);
 
   function handleAdd() {
-    if (busy || !addGroup) {
+    if (busy || (!automatic && !addGroup)) {
       return;
     }
-    onAdd(addGroup.id);
+    onAdd(addGroupId);
   }
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
@@ -322,16 +331,17 @@ export function MaterialsWorkspace({
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragOver(false);
-    if (busy || !addGroup) {
+    if (busy || (!automatic && !addGroup)) {
       return;
     }
     const files = Array.from(event.dataTransfer.files);
     if (files.length > 0) {
-      onDropFiles(addGroup.id, files);
+      onDropFiles(addGroupId, files);
     }
   }
 
   function openMaterial(record: MaterialRecord, event: MouseEvent<HTMLButtonElement>) {
+    setMoveError("");
     lastFocusedTriggerRef.current = event.currentTarget;
     setSelectedMaterial({ groupId: record.group.id, itemId: record.item.id });
   }
@@ -389,9 +399,16 @@ export function MaterialsWorkspace({
           <div className="materials-toolbar-heading">
             <div>
               <h2>{activeTitle}</h2>
-              <p className="materials-add-destination" title={addGroupTitle}>
-                添加归类：<strong>{addGroupLabel}</strong>
-              </p>
+              {activeGroupId === ALL_GROUP_ID ? (
+                <label className="upload-destination">
+                  添加至
+                  <select aria-label="上传分类" title={addGroupTitle} disabled={busy} value={destination}
+                    onChange={event => setDestination(event.target.value)}>
+                    <option value={AUTO_DESTINATION}>自动分类</option>
+                    {orderedGroups.map(group => <option key={group.id} value={group.id}>{friendlyGroupLabel(group)}</option>)}
+                  </select>
+                </label>
+              ) : <p className="materials-add-destination">添加归类：<strong>{addGroupLabel}</strong></p>}
             </div>
             {visibleMaterials.length > 0 && <span className="materials-toolbar-count">{visibleMaterials.length} 项</span>}
           </div>
@@ -423,7 +440,7 @@ export function MaterialsWorkspace({
                   type="button"
                   className="materials-button materials-button-secondary materials-button-compact"
                   onClick={handleAdd}
-                  disabled={busy || !addGroup}
+                  disabled={busy || (!automatic && !addGroup)}
                   title={`添加到${addGroupTitle}`}
                 >
                   <Plus aria-hidden size={15} />
@@ -447,18 +464,18 @@ export function MaterialsWorkspace({
                 <div className="materials-art-front"><ScanLine size={27} /></div>
                 <span><Plus size={13} /></span>
               </div>
-              <h2>{activeGroupId === ALL_GROUP_ID ? "从事故资料开始" : `${activeTitle}暂无资料`}</h2>
+              <h2>{activeGroupId === ALL_GROUP_ID ? (supplement ? "补充事故资料" : "从事故资料开始") : `${activeTitle}暂无资料`}</h2>
               <button
                 type="button"
                 className="materials-button materials-button-primary"
                 onClick={handleAdd}
-                disabled={busy || !addGroup}
+                disabled={busy || (!automatic && !addGroup)}
                 aria-label={`添加资料到${addGroupTitle}`}
               >
                 <Plus aria-hidden size={16} />
                 {activeGroupId === ALL_GROUP_ID ? "添加图片或视频" : `添加到${addGroupLabel}`}
               </button>
-              <p>也可将文件拖到这里</p>
+              <p>{automatic ? "图片归入事故概况，视频归入视频" : "也可将文件拖到这里"}</p>
               <div className="materials-file-types" aria-label="支持图片和视频">
                 <ImageIcon aria-hidden size={14} />
                 <span>JPG / PNG</span>
@@ -518,9 +535,9 @@ export function MaterialsWorkspace({
               type="button"
               className="materials-button materials-button-primary materials-generate-button"
               onClick={onGenerate}
-              disabled={busy || allMaterials.length === 0}
+              disabled={blocked || busy || allMaterials.length === 0}
             >
-              {busy ? "正在生成" : "生成事故事实"}
+              {busy ? "正在生成" : supplement ? "重新识别事实" : "生成事故事实"}
               <ArrowRight aria-hidden size={15} />
             </button>
           </div>
@@ -571,7 +588,18 @@ export function MaterialsWorkspace({
             <footer className="materials-dialog-footer">
               <div className="materials-dialog-category">
                 <span>资料分类</span>
-                <strong title={selectedRecord.group.label}>{friendlyGroupLabel(selectedRecord.group)}</strong>
+                {onReclassify ? <select aria-label="资料分类" value={selectedRecord.group.id} disabled={busy}
+                  onChange={event => {
+                    const to = event.target.value;
+                    const error = onReclassify(selectedRecord.group.id, selectedRecord.item.id, to);
+                    setMoveError(error ?? "");
+                    if (error) return;
+                    setSelectedMaterial({groupId: to, itemId: selectedRecord.item.id});
+                    if (activeGroupId !== ALL_GROUP_ID) setActiveGroupId(to);
+                  }}>
+                  {orderedGroups.map(group => <option key={group.id} value={group.id}>{friendlyGroupLabel(group)}</option>)}
+                </select> : <strong title={selectedRecord.group.label}>{friendlyGroupLabel(selectedRecord.group)}</strong>}
+                {moveError && <span role="alert">{moveError}</span>}
               </div>
               <button
                 type="button"

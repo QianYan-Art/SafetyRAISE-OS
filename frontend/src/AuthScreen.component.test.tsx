@@ -75,6 +75,25 @@ describe("AuthScreen", () => {
     expect(strength().querySelectorAll(".is-strong")).toHaveLength(3);
   });
 
+  it("空表单提交后定位首个错误，切换模式后重新隐藏密码", async () => {
+    const user = userEvent.setup();
+    renderAuth("");
+    await user.type(screen.getByLabelText("密码"), "{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("用户名"));
+    await user.click(screen.getByRole("button", { name:"显示密码" }));
+    expect(screen.getByLabelText("密码").getAttribute("type")).toBe("text");
+    await user.click(screen.getByRole("button", { name:"注册" }));
+    expect(screen.getByLabelText("密码").getAttribute("type")).toBe("password");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("提交期间不能改为另一种账号操作", () => {
+    const {props, rerender} = renderAuth("");
+    rerender(<AuthScreen {...props} loading />);
+    expect((screen.getByRole("button", {name:"注册"}) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", {name:/正在登录/}) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("注册校验失败时标记对应字段且不发请求", async () => {
     const user = userEvent.setup();
     const { props } = renderAuth("");

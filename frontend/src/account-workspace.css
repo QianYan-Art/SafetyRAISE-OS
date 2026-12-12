@@ -355,6 +355,7 @@
 }
 
 .account-button {
+  line-height: 20px;
   display: inline-flex;
   min-height: 36px;
   align-items: center;
@@ -370,8 +371,9 @@
 }
 
 .account-button svg {
-  width: 15px;
-  height: 15px;
+  flex: none;
+  width: 16px;
+  height: 16px;
   stroke-width: 1.8;
 }
 
@@ -411,6 +413,7 @@
 }
 
 .account-icon-button {
+  padding: 0;
   display: inline-grid;
   width: 32px;
   height: 32px;

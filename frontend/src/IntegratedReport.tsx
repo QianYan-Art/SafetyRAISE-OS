@@ -1,7 +1,6 @@
+import { createPortal } from "react-dom";
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { safeMarkdownComponents, safeMarkdownUrlTransform } from "./markdownSafety";
+import { ReportMarkdown } from "./ReportMarkdown";
 import { Check, Download, FileText, Pencil, Play, RotateCw, Square, Trash2, X } from "lucide-react";
 import {
   authorizeReportRun, cancelReportRun, createReportRun, downloadReportRunExport,
@@ -12,11 +11,12 @@ import {
 import {
   buildAuthorizationPayload, createEmptyEvidenceRecord, createEvidenceId,
   parseAccidentData, RUN_TERMINAL_STATES,
-} from "./ReportHarnessPanel";
-import { ReportFeedback } from "./ReportFeedback";
+} from "./reportRun";
+import { ReportFeedback, type FeedbackState } from "./ReportFeedback";
 import { ReportReferences } from "./ReportReferences";
 import { EXPORT_NOTICES } from "./feedbackOptions";
-import { formatDuration, summarizeReportProgress, type ReportProgressStep } from "./reportProgress";
+import type { ReportProgressSummary } from "./ReportProgressCard";
+import { formatDuration, summarizeReportProgress } from "./reportProgress";
 import type {
   ReportEvidenceResponse, ReportExportFormat, ReportExportKind, ReportRunCandidate, ReportRunEvent, ReportRunMaterials, ReportRunView,
 } from "./types";
@@ -57,6 +57,9 @@ function historyLabel(item: ReportRunView): string {
 export interface IntegratedReportHandle {
   generate: (json: string) => Promise<void>;
   cancel: () => Promise<void>;
+  checkEvidence: () => boolean;
+  confirmFeedbackLeave: () => boolean;
+  hasUnsavedChanges: () => boolean;
   isTransitionBlocked: () => boolean;
 }
 
@@ -76,10 +79,24 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
   onActiveChange?: (active: boolean) => void;
   onCancellingChange?: (cancelling: boolean) => void;
   onStatusChange?: (label: string) => void;
-  onProgressChange?: (progress: { steps: ReportProgressStep[]; active: boolean; status: string } | null) => void;
+  onProgressChange?: (progress: ReportProgressSummary | null) => void;
+  errorHost?: HTMLDivElement | null;
+  evidenceHost?: HTMLDivElement | null;
+  hasDraft?: boolean;
+  onPrepare?: () => void;
+  onShowActivity?: () => void;
+  activityOpen?: boolean;
   onRunsLoaded?: (hasRuns: boolean) => void;
-}>(function IntegratedReport({ sessionId, onPersistDraft, onBusyChange, onActiveChange, onCancellingChange, onStatusChange, onProgressChange, onRunsLoaded }, ref) {
+}>(function IntegratedReport({ sessionId, onPersistDraft, onBusyChange, onActiveChange, onCancellingChange, onStatusChange, onProgressChange, onRunsLoaded, errorHost, evidenceHost, hasDraft = true, onPrepare, onShowActivity, activityOpen }, ref) {
   const fieldId = useId();
+  const [feedbackState, setFeedbackState] = useState<FeedbackState>("clean");
+  function confirmFeedbackLeave() {
+    if (feedbackState === "saving") {
+      window.alert("质量反馈正在保存，请稍后再试。");
+      return false;
+    }
+    return feedbackState === "clean" || window.confirm("质量反馈尚未保存，确定放弃修改并继续吗？");
+  }
   const [run, setRun] = useState<ReportRunView | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const cancellationPending = useRef(false);
@@ -107,7 +124,7 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
   const [events, setEvents] = useState<ReportRunEvent[]>([]);
   const eventRun = useRef<string | null>(null);
   const eventSeq = useRef(0);
-  const eventsLoading = useRef(false);
+  const eventRead = useRef<{ id: string; until: number } | null>(null);
   const materialsRef = useRef<{ runId: string; value: ReportRunMaterials } | null>(null);
   const candidateKeyRef = useRef("");
   const runReads = useRef(0);
@@ -143,9 +160,13 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active]);
+  const reportNumber = history.length - history.findIndex(item => item.run_id === runId);
+  const runState = run?.state;
   useEffect(() => {
-    onProgressChange?.(steps.length ? { steps, active, status: statusLabel } : null);
-  }, [steps, active, statusLabel, onProgressChange]);
+    onProgressChange?.(runId && runState ? {
+      id: runId, number: reportNumber, state: runState, steps, active, status: statusLabel,
+    } : null);
+  }, [runId, runState, reportNumber, steps, active, statusLabel, onProgressChange]);
   useEffect(() => () => onProgressChange?.(null), [onProgressChange]);
 
   function updateRun(value: ReportRunView) {
@@ -159,27 +180,45 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
   }
 
   // 进度事件按序号增量读取；切换运行时清空，刷新页面后也能从头还原整个过程。
-  async function loadEvents(id: string) {
-    if (eventsLoading.current) return;
-    eventsLoading.current = true;
+  async function loadEvents({run_id: id, last_event_seq: until}: ReportRunView) {
+    if (eventRead.current?.id === id) {
+      eventRead.current.until = Math.max(eventRead.current.until, until);
+      return;
+    }
+    const read = {id, until};
+    eventRead.current = read;
+    if (eventRun.current !== id) {
+      eventRun.current = id;
+      eventSeq.current = 0;
+      setEvents([]);
+    }
+    const batch: ReportRunEvent[] = [];
+    let afterSeq = eventSeq.current;
     try {
-      if (eventRun.current !== id) {
-        eventRun.current = id;
-        eventSeq.current = 0;
-        setEvents([]);
+      // 以本次运行的事件快照为终点，避免长报告被固定页数截断。
+      do {
+        const result = await fetchReportRunEvents(id, {afterSeq, limit:500});
+        if (!alive.current || currentId.current !== id || eventRead.current !== read) return;
+        const previous = afterSeq;
+        for (const event of result.events) {
+          if (event.seq <= afterSeq || event.run_id !== id) continue;
+          batch.push(event);
+          afterSeq = event.seq;
+        }
+        if (afterSeq === previous || result.events.length < 500) break;
+      } while (afterSeq < read.until);
+    } catch (err) {
+      if (alive.current && eventRead.current === read && currentId.current === id) {
+        setError(formatApiErrorMessage(err, "处理记录未完整读取，可重新打开档案。"));
       }
-      for (let page = 0; page < 20; page += 1) {
-        const result = await fetchReportRunEvents(id, { afterSeq: eventSeq.current, limit: 500 });
-        if (!alive.current || eventRun.current !== id) return;
-        if (result.events.length === 0) break;
-        eventSeq.current = result.events[result.events.length - 1].seq;
-        setEvents((rows) => [...rows, ...result.events.filter((item) => item.seq > (rows[rows.length - 1]?.seq ?? 0))]);
-        if (result.events.length < 500) break;
-      }
-    } catch {
-      // 进度只是辅助展示，读取失败不影响报告状态与正文，下次轮询再补读。
     } finally {
-      eventsLoading.current = false;
+      if (eventRead.current === read) {
+        eventRead.current = null;
+        if (alive.current && currentId.current === id && batch.length) {
+          eventSeq.current = afterSeq;
+          setEvents(rows => [...rows, ...batch]);
+        }
+      }
     }
   }
 
@@ -216,7 +255,7 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
       }
     };
     // 详情之外的读取互不依赖，并行进行，首屏不必等整段事件读完才显示正文。
-    await Promise.all([loadEvents(id), loadMaterials(id), readCandidate()]);
+    await Promise.all([loadEvents(value), loadMaterials(id), readCandidate()]);
   }
 
   useEffect(() => {
@@ -225,7 +264,22 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
     setLoading(true);
     setLoadFailed(false);
     setError("");
-    void Promise.all([listReportRuns(sessionId), fetchReportEvidence(sessionId)])
+    // 后端按创建时间倒序返回，只有取齐历史才能确定从最早一份开始的编号。
+    async function readHistory() {
+      const first = await listReportRuns(sessionId);
+      const runs = [...first.runs];
+      const seen = new Set<string>();
+      let cursor = first.next_cursor;
+      while (valid && cursor) {
+        if (seen.has(cursor)) throw new Error("报告历史分页异常，请重新读取。");
+        seen.add(cursor);
+        const page = await listReportRuns(sessionId, { cursor, limit: 100 });
+        runs.push(...page.runs);
+        cursor = page.next_cursor;
+      }
+      return { runs };
+    }
+    void Promise.all([readHistory(), fetchReportEvidence(sessionId)])
       .then(async ([rows, materials]) => {
         if (!valid) return;
         setHistory(rows.runs);
@@ -319,12 +373,25 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
     }
   }
 
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const unsavedEvidence = Boolean(editingId || source.trim() || locator.trim() || text.trim() || confirmed);
   useImperativeHandle(ref, () => ({
+    confirmFeedbackLeave,
+    hasUnsavedChanges: () => unsavedEvidence || feedbackState !== "clean",
+    checkEvidence: () => {
+      if (!unsavedEvidence) return false;
+      setEvidenceOpen(true);
+      requestAnimationFrame(() => evidenceHost?.scrollIntoView({block: "start"}));
+      return true;
+    },
     isTransitionBlocked: () => running.current || cancellationPending.current || active,
     generate: (json) => action(async () => {
+      if (unsavedEvidence) throw new Error("请先保存或取消编辑补充证据。");
       if (loading) throw new Error("正在读取此会话，请稍后重试。");
       if (loadFailed) throw new Error("报告记录未读取成功，请先重新读取。");
       if (active) throw new Error("当前报告仍在生成，请等待完成或先停止。");
+      if (!confirmFeedbackLeave()) return;
+      setTab("report");
       const data = parseAccidentData(json);
       await onPersistDraft(sessionId, json);
       if (!alive.current) return;
@@ -340,6 +407,7 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
       });
       if (!alive.current) return;
       updateRun(value);
+      onRunsLoaded?.(true);
       setCandidate(null);
       const preview = await fetchAuthorizationPreview(value.run_id);
       if (!alive.current) return;
@@ -407,11 +475,9 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
   const currentMaterials = run && materials?.runId === run.run_id ? materials.value : null;
   const totalMs = steps.length ? ((active ? now : steps[steps.length - 1].endedAt ?? now) - steps[0].startedAt) : 0;
   const runningStep = active ? [...steps].reverse().find((step) => step.state === "running") : undefined;
-  const statusMeta = [
-    runningStep && runningStep.label !== statusLabel ? runningStep.label : "",
-    steps.length ? `${active ? "已用时" : "共用时"} ${formatDuration(totalMs)}` : "",
-  ].filter(Boolean).join(" · ");
-  const body = run?.report?.report_markdown ?? candidate?.candidate_report.report_markdown;
+  const currentStatus = !cancelling && runningStep ? runningStep.label : statusLabel;
+  const statusMeta = steps.length ? `${active ? "已用时" : "共用时"} ${formatDuration(totalMs)}` : "";
+  const sourceMarkdown = run?.report?.report_markdown?.trim() || candidate?.candidate_report.report_markdown || "";
   const exportKind = run && !active ? exportKindOf(run) : null;
   const referenceCount = currentMaterials?.references?.length ?? 0;
   const evidenceCount = evidence?.records.length ?? 0;
@@ -419,17 +485,58 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
     { id: "report", label: "报告正文" },
     { id: "guidance", label: "专家指导意见" },
     { id: "references", label: referenceCount ? `参考依据 ${referenceCount}` : "参考依据" },
-    { id: "evidence", label: evidenceCount ? `补充材料 ${evidenceCount}` : "补充材料" },
+    ...(evidenceHost === undefined ? [{ id: "evidence" as const, label: evidenceCount ? `补充材料 ${evidenceCount}` : "补充材料" }] : []),
   ];
   const tone = !run ? "idle" : active ? "running"
     : run.state === "published" ? "done" : run.state === "failed" ? "danger" : "warning";
   const canResume = Boolean(run && (run.state === "suspended" || run.state === "queued" || run.can_resume_protocol === true)
     && !busy && !cancelling);
   const unknownRequests = Number(run?.budget.unknown_requests ?? 0);
+  const evidenceForm = !evidence || loadFailed
+    ? <p className="report-tab-hint">{loading ? "正在读取补充材料…" : "请先重新读取报告记录。"}</p>
+    : <div className="report-evidence-section">
+        {unsavedEvidence && <p className="evidence-pending" role="status">补充证据尚未保存，请先保存或取消编辑。</p>}
+        {error && !loadFailed && evidenceHost && <p role="alert" className="form-error">{error}</p>}
+        <p className="report-tab-hint">这里填写笔录、现场记录等文字材料。保存后用于下一份报告，不会修改正在生成或已有的报告。图片和视频请在“整理资料”中添加。材料较长时，撰写和审查可按需分段读取原文。</p>
+        {evidence?.records.map((item) => <article key={item.evidence_id} className="report-evidence-item">
+          <div className="report-evidence-heading"><strong>{item.source_label}</strong>
+            <span className={`evidence-verification ${item.verification_status}`}>
+              {item.verification_status === "human_confirmed" ? "已人工核实"
+                : item.verification_status === "disputed" ? "存在争议" : "未核实"}
+            </span>
+          </div>
+          <small className="evidence-locator">{item.source_locator}</small>
+          <p>{item.text}</p>
+          <div className="report-evidence-actions">
+          <button type="button" className="report-icon-button" aria-label="编辑" title="编辑材料" disabled={busy || active || unsavedEvidence} onClick={() => {
+            setEditingId(item.evidence_id); setSource(item.source_label); setLocator(item.source_locator); setText(item.text);
+            setConfirmed(item.verification_status === "human_confirmed");
+          }}><Pencil size={16} aria-hidden="true" /></button>
+          <button type="button" className="report-icon-button report-danger" aria-label="删除" title="删除材料" disabled={busy || active || unsavedEvidence} onClick={() => void removeEvidence(item.evidence_id)}><Trash2 size={16} aria-hidden="true" /></button>
+          </div>
+        </article>)}
+        <div className="report-evidence-editor">
+        <div className="report-evidence-fields">
+        <label>材料来源<input value={source} onChange={(event) => setSource(event.target.value)} disabled={busy || active} /></label>
+        <label>页码或位置<input value={locator} onChange={(event) => setLocator(event.target.value)} disabled={busy || active} /></label>
+        </div>
+        <label htmlFor={`${fieldId}-text`}>补充内容</label>
+        <textarea id={`${fieldId}-text`} value={text} onChange={(event) => setText(event.target.value)} disabled={busy || active} rows={3} />
+        <label className="report-checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy || active} />已人工核实</label>
+        <div className="report-evidence-actions">
+        <button type="button" onClick={() => void addEvidence()} disabled={loading || !evidence || busy || active || !source.trim() || !locator.trim() || !text.trim()}><Check size={16} aria-hidden="true" />保存补充材料</button>
+        {unsavedEvidence && <button type="button" disabled={busy} onClick={resetEvidenceEditor}><X size={16} aria-hidden="true" />取消编辑</button>}
+        </div>
+        </div>
+      </div>;
+  const failure = loadFailed && <div className="report-load-failure" role="alert">
+    <span>{error || "报告记录未读取成功，暂不能开始新的识别或生成。"}</span>
+    <button className="btn-secondary" type="button" disabled={loading || busy}
+      onClick={() => setReloadVersion(value => value + 1)}><RotateCw size={16} aria-hidden="true" />重新读取报告记录</button>
+  </div>;
   return <section className="integrated-report" aria-label="事故分析报告" data-state={run?.state ?? "empty"}>
-    {error && <p role="alert" className="form-error">{error}</p>}
-    {loadFailed && <button type="button" disabled={loading || busy}
-      onClick={() => setReloadVersion((value) => value + 1)}><RotateCw size={16} aria-hidden="true" />重新读取报告记录</button>}
+    {error && !loadFailed && <p role="alert" className="form-error">{error}</p>}
+    {errorHost ? createPortal(failure, errorHost) : failure}
     {/* 头部只回答：这是哪份报告、现在到哪一步、能做什么；逐步过程集中在档案处理记录。 */}
     <header className="report-head">
       <div className="report-section-heading"><FileText size={18} aria-hidden="true" /><h3>事故分析报告</h3></div>
@@ -437,7 +544,8 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
         onChange={(event) => {
           const id = event.target.value;
           const selected = history.find((item) => item.run_id === id);
-          if (!selected) return;
+          if (!selected || !confirmFeedbackLeave()) return;
+          setTab("report");
           setRun(selected);
           currentId.current = id;
           setRetryUnknown(false);
@@ -453,9 +561,14 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
     {!run && !loadFailed && <p className="report-empty" role="status">{loading ? "正在读取报告" : "尚未生成报告"}</p>}
     {run && <div className="report-statusline" data-tone={tone}>
       <span className="report-state-dot" aria-hidden="true" />
-      <strong className="report-status" role="status">{statusLabel}</strong>
+      <strong className="report-status" role="status">{currentStatus}</strong>
       {statusMeta && <span className="report-status-meta">{statusMeta}</span>}
       <span className="report-statusline-actions">
+        {onShowActivity && <button type="button" className="report-process-link" onClick={onShowActivity}
+          aria-controls="activity-panel" aria-expanded={activityOpen}>查看处理过程</button>}
+        {!active && onPrepare && <button type="button" disabled={busy || loading} onClick={onPrepare}>
+          {hasDraft ? "核对事实并准备新报告" : "整理资料"}
+        </button>}
         {active && <button type="button" className="report-danger" disabled={cancelling} aria-busy={cancelling} onClick={() => void cancel()}><Square size={14} aria-hidden="true" />{cancelling ? "正在停止" : "停止生成"}</button>}
         {canResume && run && <button type="button" className="report-primary" disabled={busy || (!run.can_resume_protocol && unknownRequests > 0 && !retryUnknown)}
           onClick={() => void action(async () => {
@@ -496,47 +609,28 @@ export const IntegratedReport = forwardRef<IntegratedReportHandle, {
           <strong>待解决问题 {openIssues.length}</strong>
           {openIssues.map((issue) => <p key={issue.issue_id}>{issue.explanation}</p>)}
         </div>}
-        {body ? <div className="markdown-report"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrlTransform} components={safeMarkdownComponents}>{body}</ReactMarkdown></div>
-          : !loadFailed && <p className="report-empty">{active ? "报告撰写完成后显示在这里。" : run ? "这次运行没有生成报告正文。" : "在“核对事实”确认事故信息后，报告会显示在这里。"}</p>}
-        {run && exportKind && <ReportFeedback runId={run.run_id} />}
+        {sourceMarkdown ? <div className="markdown-report"><ReportMarkdown source={sourceMarkdown} /></div>
+          : !loadFailed && <p className="report-empty">{active ? "报告撰写完成后显示在这里。" : run ? "这次运行没有生成报告正文。" : hasDraft ? "确认事故信息后即可生成报告。" : "请先上传材料，生成事故信息。"}</p>}
+        {!run && !loading && !loadFailed && onPrepare && <button type="button" className="report-primary" onClick={onPrepare}>
+          {hasDraft ? "核对事实" : "整理资料"}
+        </button>}
       </>}
+      {run && exportKind && <div hidden={tab !== "report"}>
+        <ReportFeedback key={run.run_id} runId={run.run_id} onState={setFeedbackState} />
+      </div>}
       {tab === "guidance" && (currentMaterials?.guidance
         ? <div className="report-guidance"><GuidanceTree value={currentMaterials.guidance} /></div>
         : <p className="report-empty">{active ? "专家分析完成后显示在这里。" : "这份报告没有专家指导意见。"}</p>)}
       {tab === "references" && <ReportReferences materials={currentMaterials} active={active} />}
-      {tab === "evidence" && <div className="report-evidence-section">
-        <p className="report-tab-hint">补充材料随事故信息提交给下一份报告，已生成的报告不受影响。</p>
-        {evidence?.records.map((item) => <article key={item.evidence_id} className="report-evidence-item">
-          <div className="report-evidence-heading"><strong>{item.source_label}</strong>
-            <span className={`evidence-verification ${item.verification_status}`}>
-              {item.verification_status === "human_confirmed" ? "已人工核实"
-                : item.verification_status === "disputed" ? "存在争议" : "未核实"}
-            </span>
-          </div>
-          <small className="evidence-locator">{item.source_locator}</small>
-          <p>{item.text}</p>
-          <div className="report-evidence-actions">
-          <button type="button" className="report-icon-button" aria-label="编辑" title="编辑材料" disabled={busy || active} onClick={() => {
-            setEditingId(item.evidence_id); setSource(item.source_label); setLocator(item.source_locator); setText(item.text);
-            setConfirmed(item.verification_status === "human_confirmed");
-          }}><Pencil size={16} aria-hidden="true" /></button>
-          <button type="button" className="report-icon-button report-danger" aria-label="删除" title="删除材料" disabled={busy || active} onClick={() => void removeEvidence(item.evidence_id)}><Trash2 size={16} aria-hidden="true" /></button>
-          </div>
-        </article>)}
-        <div className="report-evidence-editor">
-        <div className="report-evidence-fields">
-        <label>材料来源<input value={source} onChange={(event) => setSource(event.target.value)} disabled={busy || active} /></label>
-        <label>页码或位置<input value={locator} onChange={(event) => setLocator(event.target.value)} disabled={busy || active} /></label>
-        </div>
-        <label htmlFor={`${fieldId}-text`}>补充内容</label>
-        <textarea id={`${fieldId}-text`} value={text} onChange={(event) => setText(event.target.value)} disabled={busy || active} rows={3} />
-        <label className="report-checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy || active} />已人工核实</label>
-        <div className="report-evidence-actions">
-        <button type="button" onClick={() => void addEvidence()} disabled={loading || !evidence || busy || active || !source.trim() || !locator.trim() || !text.trim()}><Check size={16} aria-hidden="true" />保存补充材料</button>
-        {editingId && <button type="button" disabled={busy} onClick={resetEvidenceEditor}><X size={16} aria-hidden="true" />取消编辑</button>}
-        </div>
-        </div>
-      </div>}
+      {evidenceHost === undefined && tab === "evidence" && evidenceForm}
+      {evidenceHost && createPortal(<div className="evidence-disclosure">
+        <button type="button" className="evidence-summary" aria-expanded={evidenceOpen}
+          onClick={() => setEvidenceOpen(value => !value)}>
+          <strong>补充文字证据（选填）</strong>
+          <span>{unsavedEvidence ? "未保存" : evidenceOpen ? "收起" : evidenceCount ? `已保存 ${evidenceCount} 条` : "＋ 添加"}</span>
+        </button>
+        {evidenceOpen && evidenceForm}
+      </div>, evidenceHost)}
     </div>
   </section>;
 });

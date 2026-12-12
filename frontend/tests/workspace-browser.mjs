@@ -53,8 +53,8 @@ try {
         title: index === 0 ? "测试档案" : `测试档案 ${String(index + 1).padStart(2, "0")}`,
         owner_user_id: "analyst",
         owner_username: "analyst_test",
-        created_at: 1000 - index,
-        updated_at: 1000 - index,
+        created_at: Date.UTC(2026, 8, 20, 10) - index * 3600000,
+        updated_at: Date.UTC(2026, 8, 20, 10) - index * 3600000,
         session_state: "draft",
         source_type: index % 2 === 0 ? "image" : "video",
         source_name: index % 2 === 0 ? "logo.png" : "sample.mp4",
@@ -136,7 +136,24 @@ try {
     } else {
       assert.equal(await storageNote.isVisible(), false, `${role}/${width}移动端应沿用紧凑分类栏`);
     }
+    assert(await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }), "待上传文件应触发刷新提醒");
     await screenshot("materials");
+    const gridView = await page.getByRole("button", { name: "缩略图视图" }).boundingBox();
+    const listView = await page.getByRole("button", { name: "列表视图" }).boundingBox();
+    const addFiles = await page.getByRole("button", { name: "添加资料", exact: true }).boundingBox();
+    assert(gridView && listView && addFiles && gridView.width === gridView.height &&
+      gridView.height === listView.height && listView.height === addFiles.height &&
+      Math.abs(gridView.y - listView.y) <= 1, `${role}/${width} 资料视图按钮应为正方形且与添加按钮等高`);
+    if (width <= 600) {
+      const category = await page.getByLabel("上传分类").boundingBox();
+      assert(category && Math.abs(category.y - addFiles.y) <= 1 &&
+        Math.abs(listView.x + listView.width - addFiles.x - addFiles.width) <= 1,
+        `${role}/${width} 分类和添加按钮应同排，右端与视图切换对齐`);
+    }
     const materialTrigger = page.getByRole("button", { name: "打开资料详情：logo.png" });
     await materialTrigger.click();
     const materialDialog = page.getByRole("dialog", { name: "logo.png", exact: true });
@@ -212,7 +229,7 @@ try {
     await screenshot("facts");
     await page.getByRole("button", { name: /查看报告/ }).click();
     await screenshot("report-empty");
-    await page.getByTitle("当前档案处理记录", { exact: true }).click();
+    await page.getByRole("button", { name: "当前档案处理记录", exact: true }).click();
     assert(await page.getByRole("region", { name: "当前档案处理记录" }).isVisible());
     await page.getByTitle("关闭当前档案处理记录", { exact: true }).click();
     await page.getByTitle("模型配置调整", { exact: true }).click();
@@ -238,11 +255,17 @@ try {
       })), `${width}px分页文字不应折行`);
       assert(await page.getByRole("region", { name: "用户列表", exact: true }).locator("tbody tr").evaluateAll(adminRowsFit, 1), `${width}px用户列表单元格越界或折行`);
       await screenshot("users");
+      const searchBox = await page.locator(".account-search-field").boundingBox();
+      const filterBox = await page.locator(".account-admin-toolbar select").first().boundingBox();
+      assert(searchBox && filterBox && searchBox.height === filterBox.height &&
+        Math.abs(searchBox.y - filterBox.y) <= 1, `${width} 搜索框和角色筛选框应上下对齐`);
       await page.getByRole("button", { name: "编辑 analyst_test", exact: true }).click();
       assert(await page.getByRole("dialog", { name: "编辑用户", exact: true }).evaluate(node => node.contains(document.activeElement)));
       await screenshot("user-editor");
       await page.getByRole("button", { name: "取消", exact: true }).click();
-      await page.getByRole("tab", { name: "空间管理", exact: true }).click();
+      const userTab = page.getByRole("tab", {name: "用户管理", exact:true});
+      await userTab.press("ArrowRight");
+      await page.getByRole("tab", { name: "空间管理", exact: true, selected:true }).waitFor();
       await page.getByText("测试档案", { exact: true }).first().waitFor();
       await page.getByLabel("每页条数", { exact: true }).selectOption("50");
       const spaceRegion = page.getByRole("region", { name: "空间列表", exact: true });
@@ -274,7 +297,7 @@ try {
       await page.getByText("测试档案", { exact: true }).first().waitFor();
       await page.getByRole("button", { name: "打开档案列表", exact: true }).click();
       await page.getByRole("button", { name: "打开账号菜单", exact: true }).click();
-      await page.getByRole("button", { name: "切换为深色模式", exact: true }).click();
+      await page.getByRole("menu", {name:"账号菜单"}).getByRole("button", { name: "切换为深色模式", exact: true }).click();
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await page.getByRole("dialog", { name: "档案导航" }).waitFor({ state: "hidden" });

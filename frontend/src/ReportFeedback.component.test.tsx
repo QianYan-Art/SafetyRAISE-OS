@@ -35,10 +35,21 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("ReportFeedback", () => {
+  it("读取失败禁用填写，重试后恢复", async () => {
+    api.fetchReportRunFeedback.mockRejectedValueOnce(new Error("离线")).mockResolvedValueOnce(saved);
+    render(<ReportFeedback runId="run-1" />);
+    await screen.findByRole("alert");
+    expect(screen.getByRole("radio", {name:"不可用"}).matches(":disabled")).toBe(true);
+    await userEvent.click(screen.getByRole("button", {name:"重新读取反馈"}));
+    await screen.findByText(/已保存第 2 版/);
+    expect(screen.getByRole("radio", {name:"不可用"}).matches(":disabled")).toBe(false);
+  });
+
   it("载入已保存的反馈，未修改时不可重复保存", async () => {
     api.fetchReportRunFeedback.mockResolvedValue(saved);
     render(<ReportFeedback runId="run-1" />);
     await screen.findByText(/已保存第 2 版/);
+    await userEvent.click(screen.getByRole("button", {name:"查看或修改反馈"}));
     expect((screen.getByRole("radio", { name: "修改后可用" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("checkbox", { name: "责任认定不当" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("button", { name: "保存反馈" }) as HTMLButtonElement).disabled).toBe(true);
@@ -50,10 +61,10 @@ describe("ReportFeedback", () => {
     api.saveReportRunFeedback.mockResolvedValue({ ...saved, revision: 1, verdict: "usable", issue_tags: [] });
     render(<ReportFeedback runId="run-1" />);
     await screen.findByText("尚未填写");
-    const save = screen.getByRole("button", { name: "保存反馈" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-
+    expect(screen.queryByRole("textbox", {name:"具体意见"})).toBeNull();
     await user.click(screen.getByRole("radio", { name: "可直接使用" }));
+    const save = screen.getByRole("button", { name: "保存反馈" }) as HTMLButtonElement;
+
     expect(save.disabled).toBe(true);
     await user.type(screen.getByRole("textbox", { name: "反馈人" }), "王老师");
     await user.type(screen.getByRole("textbox", { name: "具体意见" }), "结论清楚。");
@@ -63,10 +74,11 @@ describe("ReportFeedback", () => {
       reviewer_name: "王老师", verdict: "usable", issue_tags: [], comment: "结论清楚。",
     }));
     await screen.findByText(/已保存第 1 版/);
+    expect(screen.queryByRole("textbox", {name:"具体意见"})).toBeNull();
     expect(window.localStorage.getItem("safetyraise.feedback.reviewer")).toBe("王老师");
   });
 
-  it("版本冲突时载入最新内容并提示确认", async () => {
+  it("版本冲突保留本地草稿，可主动载入最新内容", async () => {
     const user = userEvent.setup();
     api.fetchReportRunFeedback
       .mockResolvedValueOnce({ run_id: "run-1", revision: 0 })
@@ -77,11 +89,14 @@ describe("ReportFeedback", () => {
     window.localStorage.setItem("safetyraise.feedback.reviewer", "李老师");
     render(<ReportFeedback runId="run-1" />);
     await screen.findByText("尚未填写");
+    await user.click(screen.getByRole("button", {name:"填写详细意见"}));
     expect((screen.getByRole("textbox", { name: "反馈人" }) as HTMLInputElement).value).toBe("李老师");
     await user.click(screen.getByRole("radio", { name: "不可用" }));
     await user.click(screen.getByRole("button", { name: "保存反馈" }));
 
     await screen.findByText(/已在其他页面更新/);
+    expect((screen.getByRole("radio", {name:"不可用"}) as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", {name:"采用最新反馈"}));
     expect((screen.getByRole("radio", { name: "修改后可用" }) as HTMLInputElement).checked).toBe(true);
   });
 });

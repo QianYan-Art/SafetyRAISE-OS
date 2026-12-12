@@ -1,3 +1,4 @@
+import { normalizeKnowledgeMessageOrder } from "./chatInsights";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -52,8 +53,7 @@ type SessionUpdate =
   | Partial<SessionMutableFields>
   | ((session: ChatSession) => Partial<SessionMutableFields>);
 
-const KNOWLEDGE_MESSAGE_PREFIX = "### 首轮知识库片段（节选）";
-const AGENTIC_MESSAGE_PREFIX = "### Agentic RAG 新增片段（节选）";
+
 
 const SESSION_STORAGE_KEY_PREFIX = "traffic_accident_chat_sessions";
 const SYNC_DEBOUNCE_MS = 300;
@@ -101,38 +101,7 @@ function sortSessions(sessions: ChatSession[]): ChatSession[] {
   });
 }
 
-function normalizeKnowledgeMessageOrder(messages: ChatMessage[]): ChatMessage[] {
-  const knowledgeMessages = messages.filter(
-    (message) => message.kind === "markdown" && message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX),
-  );
-  const agenticMessages = messages.filter(
-    (message) => message.kind === "markdown" && message.content.startsWith(AGENTIC_MESSAGE_PREFIX),
-  );
-  if (knowledgeMessages.length === 0 && agenticMessages.length === 0) {
-    return messages;
-  }
-
-  const firstRelevantIndex = messages.findIndex(
-    (message) =>
-      message.kind === "markdown" &&
-      (message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX) || message.content.startsWith(AGENTIC_MESSAGE_PREFIX)),
-  );
-  if (firstRelevantIndex < 0) {
-    return messages;
-  }
-
-  const leading = messages.slice(0, firstRelevantIndex);
-  const trailing = messages.slice(firstRelevantIndex).filter(
-    (message) =>
-      !(
-        message.kind === "markdown" &&
-        (message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX) || message.content.startsWith(AGENTIC_MESSAGE_PREFIX))
-      ),
-  );
-  return [...leading, ...knowledgeMessages, ...agenticMessages, ...trailing];
-}
-
-function normalizeLinkedArtifacts(
+export function normalizeLinkedArtifacts(
   artifacts: ChatSessionLinkedArtifact[] | null | undefined,
 ): ChatSessionLinkedArtifact[] {
   if (!Array.isArray(artifacts)) {

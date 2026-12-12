@@ -1,7 +1,7 @@
-import { ChangeEvent, DragEvent, Fragment, KeyboardEvent as ReactKeyboardEvent, MouseEvent, TouchEvent, useCallback, useEffect, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { PanelLeft, X, Settings2, History, Pencil, ChevronRight, FileText, ClipboardList } from "lucide-react";
+import { lazy, Suspense, ChangeEvent, DragEvent, Fragment, KeyboardEvent as ReactKeyboardEvent, MouseEvent, TouchEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ReportMarkdown } from "./ReportMarkdown";
+import { PanelLeft, X, Settings2, ListChecks, Ellipsis, ChevronRight, FileText, ClipboardList } from "lucide-react";
+import { SessionStatus } from "./SessionStatus";
 import { MaterialsWorkspace } from "./MaterialsWorkspace";
 import { useDialogFocus } from "./useDialogFocus";
 
@@ -17,6 +17,7 @@ import {
   fetchUserModelConfigs,
   formatApiErrorMessage,
   generateInputFromUploads,
+  fetchOriginalUploads,
   authorizeChatSessionMedia,
   clearChatSessionMediaAccess,
   generateReportFromConfirmedInputStream,
@@ -26,7 +27,7 @@ import {
   register,
   updateUserModelConfigs,
 } from "./api";
-import { AdminConsole, type AdminTab } from "./AdminConsole";
+import type { AdminTab } from "./AdminConsole";
 import { AuthScreen } from "./AuthScreen";
 import type {
   ChatMessage,
@@ -44,50 +45,44 @@ import type {
   UpdateCapabilityConfigsPayload,
   UserSummary,
 } from "./types";
-import { clearStoredSessions, useChatHistory, ChatSession } from "./useChatHistory";
+import { clearStoredSessions, useChatHistory, normalizeLinkedArtifacts, ChatSession } from "./useChatHistory";
+import { reconcileFacts } from "./draftReview";
 import { JsonTableEditor } from "./JsonTableEditor";
-import { normalizeMarkdownForDisplay } from "./markdown";
-import { safeMarkdownComponents, safeMarkdownUrlTransform } from "./markdownSafety";
 import { REPORT_PROGRESS_LABELS, buildProgressStages, createMessage } from "./chatProgress";
 import {
   formatAgenticRoundsMarkdown,
   formatKnowledgeSnippetsMarkdown,
+  KNOWLEDGE_MESSAGE_PREFIX, AGENTIC_MESSAGE_PREFIX, normalizeKnowledgeMessageOrder,
   formatYoloPreviewMarkdown,
   getInputProgressLabels,
 } from "./chatInsights";
 import {
   appendPendingFiles,
+  prepareUploadBatch,
+  reclassifyMaterial,
   buildGroupedUploadPayload,
   createInitialPendingUploadGroups,
-  getPendingUploadStats,
   hasPendingUploads,
   removePendingUploadItem,
   type PendingUploadGroupState,
   validatePendingUploadSelection,
 } from "./uploadGroups";
 import { UserModelConfigDrawer } from "./UserModelConfigDrawer";
-import { ReportHarnessPanel } from "./ReportHarnessPanel";
 import type { ReportHarnessPanelHandle } from "./ReportHarnessPanel";
 import { IntegratedReport } from "./IntegratedReport";
-import { ReportProgressCard, type ReportProgressSummary } from "./ReportProgressCard";
+import { ActivityLog, type ReportProgressSummary } from "./ReportProgressCard";
 import type { IntegratedReportHandle } from "./IntegratedReport";
 
-const SidebarIcon = ({ isOpen }: { isOpen?: boolean }) => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="3" y="4" width="18" height="16" rx="2" ry="2" />
-    {isOpen ? (
-      <>
-        <path d="M15 4v16" />
-        <path d="M8 9l3 3-3 3" />
-      </>
-    ) : (
-      <>
-        <path d="M9 4v16" />
-        <path d="M14 9l3 3-3 3" />
-      </>
-    )}
-  </svg>
-);
+function workspaceLoadFailure(error: unknown) {
+  console.error("工作区加载失败", error);
+  return { default: () => <p role="alert">页面资源加载失败，请刷新后重试。</p> };
+}
+
+type HarnessProps = React.ComponentProps<typeof import("./ReportHarnessPanel").ReportHarnessPanel>;
+const ReportHarnessPanel = lazy<React.ComponentType<HarnessProps>>(() => import("./ReportHarnessPanel")
+  .then(module => ({ default: module.ReportHarnessPanel })).catch(workspaceLoadFailure));
+const AdminConsole = lazy(() => import("./AdminConsole")
+  .then(module => ({ default: module.AdminConsole })).catch(workspaceLoadFailure));
 
 const ChatPlusIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -151,17 +146,6 @@ const ADMIN_TABS: ReadonlyArray<{ id: AdminTab; label: string; Icon: () => JSX.E
   { id: "feedback", label: "质量反馈", Icon: FeedbackTabIcon },
 ];
 
-const DragHandleIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-    <circle cx="5" cy="4" r="1.2" />
-    <circle cx="5" cy="8" r="1.2" />
-    <circle cx="5" cy="12" r="1.2" />
-    <circle cx="11" cy="4" r="1.2" />
-    <circle cx="11" cy="8" r="1.2" />
-    <circle cx="11" cy="12" r="1.2" />
-  </svg>
-);
-
 const SunIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="4" />
@@ -182,22 +166,6 @@ const MoonIcon = () => (
   </svg>
 );
 
-const MenuIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="3" y1="12" x2="21" y2="12"></line>
-    <line x1="3" y1="6" x2="21" y2="6"></line>
-    <line x1="3" y1="18" x2="21" y2="18"></line>
-  </svg>
-);
-
-const MoreVertIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="5" r="2.5" />
-    <circle cx="12" cy="12" r="2.5" />
-    <circle cx="12" cy="19" r="2.5" />
-  </svg>
-);
-
 const ExportRibbonIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -211,12 +179,6 @@ function prettyJson(payload: unknown): string {
   return JSON.stringify(payload, null, 2);
 }
 
-function formatCurrentTime() {
-  const now = new Date();
-  return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-}
-
-const PROGRESS_STAGE_INTERVAL_MS = 1600;
 const MOBILE_SESSION_RENAME_PRESS_MS = 520;
 const MOBILE_SESSION_RENAME_MOVE_TOLERANCE = 10;
 const THEME_STORAGE_KEY = "traffic-accident-theme-mode";
@@ -244,8 +206,6 @@ const DEFAULT_PUBLIC_APP_CONFIG: PublicAppConfig = {
 const WELCOME_MESSAGE = "欢迎进入“交通事故分析报告生成系统”。请先上传一组事故图片或相关事故视频；\n本系统将优先生成事故信息草稿，经您确认后再生成最终分析报告。";
 const INPUT_REFRESH_INTERRUPT_MESSAGE = "页面刷新或离开页面已中断本次事故信息生成，请重新开始。";
 const REPORT_REFRESH_INTERRUPT_MESSAGE = "页面刷新或离开页面导致当前报告生成中断，请重新点击继续生成。";
-const KNOWLEDGE_MESSAGE_PREFIX = "### 首轮知识库片段（节选）";
-const AGENTIC_MESSAGE_PREFIX = "### Agentic RAG 新增片段（节选）";
 const REPORT_STAGE_INDEX: Record<string, number> = {
   connect: 0,
   generate_guidance: 0,
@@ -316,17 +276,6 @@ const PDF_COVER_SUBTITLE = "事故事实梳理、责任分析与研判文书";
 const PDF_COMPILED_BY = "锐鉴安途道路交通事故分析系统";
 const PDF_GENERIC_TITLES = new Set(["交通事故分析报告", "道路交通事故分析报告"]);
 
-const reportMarkdownComponents: Components = {
-  ...safeMarkdownComponents,
-  table: ({ node: _node, ...props }) => (
-    <div className="report-table-shell">
-      <div className="report-table-scroll">
-        <table {...props} />
-      </div>
-    </div>
-  ),
-};
-
 function formatPdfCoverDate(date = new Date()) {
   return `${date.getFullYear()}年${(date.getMonth() + 1).toString().padStart(2, "0")}月${date.getDate().toString().padStart(2, "0")}日`;
 }
@@ -334,15 +283,6 @@ function formatPdfCoverDate(date = new Date()) {
 function extractFirstMarkdownHeading(markdown: string) {
   const matched = markdown.match(/^#\s+(.+)$/m);
   return matched?.[1]?.trim() ?? "";
-}
-
-function renderBrandWatermark(className: string) {
-  return (
-    <span className={className} aria-hidden="true">
-      <span className="watermark-line">锐鉴安途道路交</span>
-      <span className="watermark-line">通事故分析系统</span>
-    </span>
-  );
 }
 
 function buildDefaultPdfCoverDraft(markdown: string): PdfCoverDraft {
@@ -389,13 +329,6 @@ function buildUploadLimitHintLines(uploadLimits: PublicAppConfig["upload_limits"
   return [
     `每个分组最多 ${uploadLimits.max_images_per_group} 张图片、${uploadLimits.max_videos_per_group} 个视频；图片单张不超过 ${formatSizeLimit(uploadLimits.max_image_bytes)}，视频单个不超过 ${formatSizeLimit(uploadLimits.max_video_bytes)}。`,
     `当前会话全部分组最多 ${uploadLimits.max_total_images} 张图片、${uploadLimits.max_total_videos} 个视频，总上传大小不超过 ${formatSizeLimit(uploadLimits.max_total_bytes)}；开始生成前可随时删除缓冲区材料。`,
-  ];
-}
-
-function buildUploadDropzoneHintLines(uploadLimits: PublicAppConfig["upload_limits"]): [string, string] {
-  return [
-    `支持上传 JPG/PNG 图片与 MP4 视频。每个分组可多次追加，但都只会先进入本会话缓冲区。`,
-    `图片单张不超过 ${formatSizeLimit(uploadLimits.max_image_bytes)}，视频单个不超过 ${formatSizeLimit(uploadLimits.max_video_bytes)}；全部分组合计不超过 ${formatSizeLimit(uploadLimits.max_total_bytes)}。`,
   ];
 }
 
@@ -475,90 +408,6 @@ function describePendingUploadGroups(groups: PendingUploadGroupState[]): string 
     .filter((group) => group.items.length > 0)
     .map((group) => `${group.label}${group.subtitle ? ` / ${group.subtitle}` : ""}（${group.items.length} 项）`)
     .join("；");
-}
-
-function formatSessionArtifactChipLabel(category: string, label: string): string {
-  const compactLabels: Record<string, string> = {
-    knowledge_snippets: "知识片段",
-    agentic_queries: "搜索关键词",
-    yolo_full_output: "YOLO 输出",
-    structured_accident_info: "结构化信息",
-    images_and_keyframes: "图片关键帧",
-  };
-  return compactLabels[category] ?? label;
-}
-
-function normalizeLinkedArtifacts(
-  artifacts: ChatSessionLinkedArtifact[] | null | undefined,
-): ChatSessionLinkedArtifact[] {
-  if (!Array.isArray(artifacts)) {
-    return [];
-  }
-  return artifacts.flatMap((artifact) => {
-    if (!artifact || typeof artifact !== "object") {
-      return [];
-    }
-    const category = typeof artifact.category === "string" ? artifact.category.trim() : "";
-    const label = typeof artifact.label === "string" ? artifact.label.trim() : "";
-    if (!category || !label) {
-      return [];
-    }
-    return [
-      {
-        label,
-        category,
-        kind: typeof artifact.kind === "string" && artifact.kind.trim() ? artifact.kind.trim() : "collection",
-        item_count: Number.isFinite(artifact.item_count) ? artifact.item_count : 0,
-        summary: typeof artifact.summary === "string" ? artifact.summary : "",
-      },
-    ];
-  });
-}
-
-function getUploadGroupTitleClassName(label: string): string {
-  if (label.length >= 12) {
-    return "upload-group-title is-compact";
-  }
-  if (label.length >= 9) {
-    return "upload-group-title is-tight";
-  }
-  return "upload-group-title";
-}
-
-function formatPendingUploadStatLine(groups: PendingUploadGroupState[]): string {
-  const stats = getPendingUploadStats(groups);
-  return `已缓冲 ${stats.activeGroupCount} 组，${stats.totalImages} 张图，${stats.totalVideos} 个视频，约 ${formatSizeLimit(stats.totalBytes || 0)}`;
-}
-
-function normalizeKnowledgeMessageOrder(messages: ChatMessage[]): ChatMessage[] {
-  const knowledgeMessages = messages.filter(
-    (message) => message.kind === "markdown" && message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX),
-  );
-  const agenticMessages = messages.filter(
-    (message) => message.kind === "markdown" && message.content.startsWith(AGENTIC_MESSAGE_PREFIX),
-  );
-  if (knowledgeMessages.length === 0 && agenticMessages.length === 0) {
-    return messages;
-  }
-
-  const firstRelevantIndex = messages.findIndex(
-    (message) =>
-      message.kind === "markdown" &&
-      (message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX) || message.content.startsWith(AGENTIC_MESSAGE_PREFIX)),
-  );
-  if (firstRelevantIndex < 0) {
-    return messages;
-  }
-
-  const leading = messages.slice(0, firstRelevantIndex);
-  const trailing = messages.slice(firstRelevantIndex).filter(
-    (message) =>
-      !(
-        message.kind === "markdown" &&
-        (message.content.startsWith(KNOWLEDGE_MESSAGE_PREFIX) || message.content.startsWith(AGENTIC_MESSAGE_PREFIX))
-      ),
-  );
-  return [...leading, ...knowledgeMessages, ...agenticMessages, ...trailing];
 }
 
 export default function App() {
@@ -717,6 +566,8 @@ function WorkspaceApp({
     () => createInitialPendingUploadGroups(),
   );
   const [pendingUploadTargetGroupId, setPendingUploadTargetGroupId] = useState<string | null>(null);
+  const [review, setReview] = useState<{sessionId:string; changes:ReturnType<typeof reconcileFacts>["changes"]}>();
+  useEffect(() => setReview(undefined), [activeSessionId]);
   const [isGeneratingInput, setIsGeneratingInput] = useState(false);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -807,6 +658,8 @@ function WorkspaceApp({
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("legacy");
   const [adminTab, setAdminTab] = useState<AdminTab>("users");
   const [publicAppConfig, setPublicAppConfig] = useState<PublicAppConfig>(DEFAULT_PUBLIC_APP_CONFIG);
+  const [reportErrorHost, setReportErrorHost] = useState<HTMLDivElement | null>(null);
+  const [evidenceHost, setEvidenceHost] = useState<HTMLDivElement | null>(null);
   const integratedReportRef = useRef<IntegratedReportHandle>(null);
   const [integratedReportBusy, setIntegratedReportBusy] = useState(false);
   const [integratedReportActive, setIntegratedReportActive] = useState(false);
@@ -837,7 +690,6 @@ function WorkspaceApp({
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const sessionsRef = useRef(sessions);
-  const pendingTimersRef = useRef<number[]>([]);
   const inputGeneratingSessionIdRef = useRef<string | null>(null);
   const inputProgressMessageIdRef = useRef<string | null>(null);
   const reportAbortControllerRef = useRef<AbortController | null>(null);
@@ -851,25 +703,36 @@ function WorkspaceApp({
   activeSessionIdRef.current = activeSessionId;
   const [reportingSessionId, setReportingSessionId] = useState<string | null>(null);
   const isAdminUser = currentUser.role === "admin";
-  const uploadDropzoneHintLines = buildUploadDropzoneHintLines(publicAppConfig.upload_limits);
-  const shouldShowUploadWorkbench = Boolean(activeSession && !activeSession.draftJson && !activeSession.reportResult);
-
-  // Harness 报告保存在服务端运行记录而非会话字段；记下已有报告的档案，打开时直接进入查看报告。
-  const sessionsWithRunsRef = useRef(new Set<string>());
+  const [runsSession, setRunsSession] = useState<string | null>(null);
+  const hasRuns = Boolean(activeSessionId && runsSession === activeSessionId);
+  const manualStage = useRef(false);
+  const stageBody = useRef<HTMLDivElement>(null);
+  const pendingBySession = useRef(new Map<string, PendingUploadGroupState[]>());
+  const hasDraft = Boolean(activeSession?.draftJson);
+  const hasLegacyReport = Boolean(activeSession?.reportResult);
   useEffect(() => {
-    const hasReport = Boolean(activeSession?.reportResult)
-      || Boolean(activeSessionId && sessionsWithRunsRef.current.has(activeSessionId));
-    setWorkspaceStage(hasReport ? "report" : activeSession?.draftJson ? "facts" : "materials");
-  }, [activeSessionId, Boolean(activeSession?.draftJson), Boolean(activeSession?.reportResult)]);
+    manualStage.current = false;
+    setRunsSession(null);
+    setIsActivityOpen(false);
+  }, [activeSessionId]);
 
-  const handleIntegratedRunsLoaded = useCallback((hasRuns: boolean) => {
-    const id = activeSessionIdRef.current;
-    if (!hasRuns || !id) return;
-    const known = sessionsWithRunsRef.current.has(id);
-    sessionsWithRunsRef.current.add(id);
-    // 只在首次得知该档案有报告时从默认的核对事实切过去，不覆盖用户之后的手动切换。
-    if (!known) setWorkspaceStage((stage) => stage === "facts" ? "report" : stage);
-  }, []);
+  useEffect(() => {
+    if (manualStage.current) return;
+    const pending = activeSessionId && pendingBySession.current.has(activeSessionId);
+    setWorkspaceStage(pending ? "materials" : hasLegacyReport || hasRuns ? "report" : hasDraft ? "facts" : "materials");
+  }, [activeSessionId, hasLegacyReport, hasRuns, hasDraft]);
+
+  function openStage(stage: typeof workspaceStage) {
+    manualStage.current = true;
+    setWorkspaceStage(stage);
+    setIsActivityOpen(false);
+  }
+
+  useEffect(() => {
+    if (stageBody.current) stageBody.current.scrollTop = 0;
+  }, [workspaceStage, activeSessionId]);
+
+  const handleIntegratedRunsLoaded = useCallback((present: boolean) => setRunsSession(present ? activeSessionId : null), [activeSessionId]);
 
   useEffect(() => {
     if (!harnessEnabled) setWorkspaceMode("legacy");
@@ -882,7 +745,15 @@ function WorkspaceApp({
     if (main) main.inert = true;
     archiveRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setIsMobileSidebarOpen(false); return; }
+      if (event.key === "Escape") {
+        if (event.defaultPrevented) return;
+        if (archiveRef.current?.querySelector('.archive-more[aria-expanded="true"]')) {
+          setMobileActionMenuId(null);
+          return;
+        }
+        setIsMobileSidebarOpen(false);
+        return;
+      }
       if (event.key !== "Tab") return;
       const elements = Array.from(archiveRef.current?.querySelectorAll<HTMLElement>("button,input,a") ?? [])
         .filter(node => !node.hasAttribute("disabled") && node.offsetParent !== null);
@@ -923,13 +794,12 @@ function WorkspaceApp({
   }, [isAccountMenuOpen]);
 
   useEffect(() => () => {
-    pendingTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
-    pendingTimersRef.current = [];
     reportAbortControllerRef.current?.abort();
   }, []);
 
   useEffect(() => {
     if (appView === "admin") {
+      setIsActivityOpen(false);
       setIsSearchActive(false);
       setMobileActionMenuId(null);
     }
@@ -995,7 +865,8 @@ function WorkspaceApp({
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!inputGeneratingSessionIdRef.current && !reportGeneratingSessionIdRef.current) {
+      if (!inputGeneratingSessionIdRef.current && !reportGeneratingSessionIdRef.current
+        && !pendingBySession.current.size && !integratedReportRef.current?.hasUnsavedChanges()) {
         return;
       }
       event.preventDefault();
@@ -1025,12 +896,20 @@ function WorkspaceApp({
     };
   }, [persistPendingSessionsOnPagehide, persistSessionOnPagehide, updateSessionById]);
 
-  // Auto-scroll chat to bottom
   useEffect(() => {
-    if (chatListRef.current) {
-      chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
-    }
-  }, [activeSession?.messages]);
+    if (!isActivityOpen) return;
+    const trigger = document.activeElement;
+    chatListRef.current?.parentElement?.querySelector("button")?.focus();
+    if (chatListRef.current) chatListRef.current.scrollTop = 0;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsActivityOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("keydown", close);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [isActivityOpen]);
 
   // Create a default session if none exists and no active session
   useEffect(() => {
@@ -1048,7 +927,7 @@ function WorkspaceApp({
   }, [sessions.length, activeSessionId, createNewSession, isLoaded]);
 
   useEffect(() => {
-    setPendingUploadGroups(createInitialPendingUploadGroups());
+    setPendingUploadGroups(pendingBySession.current.get(activeSessionId ?? "") ?? createInitialPendingUploadGroups());
     setPendingUploadTargetGroupId(null);
     setArtifactPreview(null);
     setErrorMessage("");
@@ -1319,13 +1198,18 @@ function WorkspaceApp({
   );
 
   function beginSessionTransition(operation: (sequence: number) => Promise<void>): Promise<void> | null {
+    if (integratedReportRef.current?.checkEvidence()) {
+      openStage("facts");
+      setIsMobileSidebarOpen(false);
+      return null;
+    }
     if (inputGeneratingSessionIdRef.current || reportGeneratingSessionIdRef.current
       || integratedReportRef.current?.isTransitionBlocked()
       || reportHarnessRef.current?.isTransitionBlocked()) {
       setErrorMessage("当前档案正在生成，请等待完成或停止报告后再切换、新建、删除档案或退出登录。");
       return null;
     }
-    if (sessionTransitionRef.current) {
+    if (sessionTransitionRef.current || integratedReportRef.current?.confirmFeedbackLeave() === false) {
       return null;
     }
     const sequence = ++sessionTransitionSequenceRef.current;
@@ -1346,8 +1230,6 @@ function WorkspaceApp({
     title: string,
     labels: string[],
   ) {
-    let activeIndex = 0;
-    const timerIds: number[] = [];
 
     const applyStatus = (
       status: ChatMessageMeta["status"],
@@ -1355,7 +1237,6 @@ function WorkspaceApp({
       stageIndex: number,
       nextTitle: string = title,
     ) => {
-      activeIndex = stageIndex;
       patchSessionMessage(sessionId, messageId, {
         content,
         meta: {
@@ -1369,27 +1250,12 @@ function WorkspaceApp({
 
     applyStatus("running", labels[0] ?? "处理中", 0);
 
-    labels.slice(1).forEach((label, index) => {
-      const timerId = window.setTimeout(() => {
-        applyStatus("running", label, index + 1);
-      }, PROGRESS_STAGE_INTERVAL_MS * (index + 1));
-      timerIds.push(timerId);
-      pendingTimersRef.current.push(timerId);
-    });
-
-    const clearTimers = () => {
-      timerIds.forEach((timerId) => window.clearTimeout(timerId));
-      pendingTimersRef.current = pendingTimersRef.current.filter((timerId) => !timerIds.includes(timerId));
-    };
-
     return {
       succeed(finalContent: string, finalTitle?: string) {
-        clearTimers();
         applyStatus("success", finalContent, Math.max(labels.length - 1, 0), finalTitle ?? title);
       },
       fail(finalContent: string, finalTitle?: string) {
-        clearTimers();
-        applyStatus("error", finalContent, Math.min(activeIndex, Math.max(labels.length - 1, 0)), finalTitle ?? title);
+        applyStatus("error", finalContent, 0, finalTitle ?? title);
       },
     };
   }
@@ -1463,8 +1329,13 @@ function WorkspaceApp({
   }
 
   function handleRemovePendingFile(groupId: string, itemId: string) {
-    if (isGeneratingInput) return;
-    setPendingUploadGroups((current) => removePendingUploadItem(current, groupId, itemId));
+    if (inputGeneratingSessionIdRef.current === activeSessionId) return;
+    const groups = removePendingUploadItem(pendingUploadGroups, groupId, itemId);
+    if (activeSessionId) {
+      if (hasPendingUploads(groups)) pendingBySession.current.set(activeSessionId, groups);
+      else pendingBySession.current.delete(activeSessionId);
+    }
+    setPendingUploadGroups(groups);
     setErrorMessage("");
     setUploadNoticeMessage("");
   }
@@ -1486,27 +1357,28 @@ function WorkspaceApp({
   }
 
   function handleAppendFiles(targetGroupId: string, files: File[]) {
-    if (isGeneratingInput || files.length === 0) return;
-    const validationResult = validatePendingUploadSelection(
-      pendingUploadGroups,
-      targetGroupId,
-      files,
-      publicAppConfig.upload_limits,
-    );
-    if (validationResult.blockingMessage) {
-      setErrorMessage(withUploadLimitContext(validationResult.blockingMessage, publicAppConfig.upload_limits));
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+    if (files.length === 0 || inputGeneratingSessionIdRef.current === activeSessionId) return;
+    const {groups, error} = prepareUploadBatch(pendingUploadGroups, targetGroupId, files, publicAppConfig.upload_limits);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (error) {
+      setErrorMessage(withUploadLimitContext(error, publicAppConfig.upload_limits));
       return;
     }
-
-    setPendingUploadGroups((current) => appendPendingFiles(current, targetGroupId, files));
+    if (activeSessionId) pendingBySession.current.set(activeSessionId, groups);
+    setPendingUploadGroups(groups);
     setErrorMessage("");
-    setUploadNoticeMessage(validationResult.noticeMessage ?? "");
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    setUploadNoticeMessage("");
+  }
+
+  function handleReclassify(from: string, itemId: string, to: string) {
+    if (!activeSessionId || inputGeneratingSessionIdRef.current === activeSessionId) return "识别过程中不能调整分类。";
+    const {groups, error} = reclassifyMaterial(pendingUploadGroups, from, itemId, to, publicAppConfig.upload_limits);
+    if (error) return error;
+    pendingBySession.current.set(activeSessionId, groups);
+    setPendingUploadGroups(groups);
+    setErrorMessage("");
+    setUploadNoticeMessage("");
+    return null;
   }
 
   function handleTriggerUploadClick(groupId: string) {
@@ -1569,7 +1441,32 @@ function WorkspaceApp({
       return;
     }
 
-    const uploadPayload = buildGroupedUploadPayload(pendingUploadGroups);
+    if (inputGeneratingSessionIdRef.current || integratedReportBusy || isGeneratingReport || publicConfigStatus !== "ready") return;
+    const count = activeSession.draftMeta?.source_count;
+    if (hasDraft && !window.confirm((count ? "将合并原件与新增材料。" : "未关联原件，仅使用新增材料。") + "重新识别将更新未修改的字段，保留已保存的人工修改。请在核对事实页查看差异。已有报告保留，继续吗？")) return;
+    let groups = pendingUploadGroups;
+    if (count) {
+      setIsGeneratingInput(true);
+      inputGeneratingSessionIdRef.current = sessionId;
+      try {
+        const originals = await fetchOriginalUploads(sessionId, count);
+        groups = createInitialPendingUploadGroups();
+        for (const {groupId, file} of [...originals, ...pendingUploadGroups.flatMap(group =>
+          group.items.map(item => ({groupId: group.id, file: item.file})))]) {
+          const check = validatePendingUploadSelection(groups, groupId, [file], publicAppConfig.upload_limits);
+          if (check.blockingMessage) throw new Error(check.blockingMessage);
+          groups = appendPendingFiles(groups, groupId, [file]);
+        }
+      } catch (error) {
+        if (activeSessionIdRef.current === sessionId) setErrorMessage(resolveUiErrorMessage(error, "原始资料读取失败，已保留旧草稿。"));
+        return;
+      } finally {
+        inputGeneratingSessionIdRef.current = null;
+        setIsGeneratingInput(false);
+      }
+      if (activeSessionIdRef.current !== sessionId) return;
+    }
+    const uploadPayload = buildGroupedUploadPayload(groups);
     if (uploadPayload.files.length === 0) {
       setErrorMessage("请先按清单至少上传一个分组的图片或视频，再开始生成事故信息。");
       return;
@@ -1606,12 +1503,6 @@ function WorkspaceApp({
         : `${uploadPayload.files[0].name} 等 ${uploadPayload.files.length} 项`;
 
     updateSessionById(sessionId, {
-      title: nextTitle,
-      sourceType: detectBatchMediaType(uploadPayload.files),
-      sourceName: selectedNames,
-      reportResult: null,
-      draftMeta: null,
-      draftJson: "",
       messages: [...(currentSession?.messages || []), userMessage, progressMessage],
     });
     inputGeneratingSessionIdRef.current = sessionId;
@@ -1626,8 +1517,11 @@ function WorkspaceApp({
 
     try {
       await flushSessionById(sessionId);
+      const previous = currentSession?.draftJson ? JSON.parse(currentSession.draftJson) : {};
       const response = await generateInputFromUploads(uploadPayload, sessionId);
-      const draftJsonString = prettyJson(response.generated_input);
+      const {facts, changes} = reconcileFacts(previous, currentSession?.draftMeta?.generated_input, response.generated_input);
+      const draftJsonString = prettyJson(facts);
+      if (activeSessionIdRef.current === sessionId) setReview({sessionId, changes});
       const processHint = response.media_type === "mixed"
         ? `已完成多源识别，共处理 ${response.source_count} 个文件，送入视觉模型 ${response.frame_manifest.length} 张代表图片/关键帧。`
         : response.media_type === "video"
@@ -1659,17 +1553,22 @@ function WorkspaceApp({
         ...(yoloMessage ? [yoloMessage] : []),
         assistantMsg2,
       ], {
+        ...(!hasDraft ? { title: nextTitle } : {}),
         draftMeta: response,
         draftJson: draftJsonString,
         sourceType: response.media_type,
-        sourceName: selectedNames,
+        sourceName: describePendingUploadGroups(groups),
       });
-      resetPendingUploadState();
+      pendingBySession.current.delete(sessionId);
+      if (activeSessionIdRef.current === sessionId) {
+        resetPendingUploadState();
+        openStage("facts");
+      }
       await refreshSessionById(sessionId);
     } catch (error) {
       const message = resolveUiErrorMessage(error, "生成事故信息失败。");
       progressController.fail(`事故信息生成失败：${message}`, "事故信息生成失败");
-      setErrorMessage(withUploadLimitContext(message, publicAppConfig.upload_limits));
+      if (activeSessionIdRef.current === sessionId) setErrorMessage(withUploadLimitContext(message, publicAppConfig.upload_limits));
       appendSessionMessages(sessionId, [
         createMessage("assistant", "text", `事故信息生成失败：${message}`),
       ]);
@@ -1713,12 +1612,18 @@ function WorkspaceApp({
       return;
     }
 
+    if (harnessOnline && integratedReportRef.current?.checkEvidence()) return;
+    if (hasPendingUploads(pendingUploadGroups)) {
+      openStage("materials");
+      setErrorMessage("还有待识别的材料，请先生成事故事实或移除新增材料。");
+      return;
+    }
     if (harnessOnline) {
       if (!integratedReportRef.current) {
         setErrorMessage("报告区域尚未就绪，请稍后重试。");
         return;
       }
-      setWorkspaceStage("report");
+      openStage("report");
       await integratedReportRef.current.generate(confirmedJsonString);
       return;
     }
@@ -1733,7 +1638,7 @@ function WorkspaceApp({
 
     setErrorMessage("");
     setIsGeneratingReport(true);
-    setWorkspaceStage("report");
+    openStage("report");
     setReportingSessionId(sessionId);
 
     const currentSession = getSessionSnapshot(sessionId);
@@ -1811,7 +1716,6 @@ function WorkspaceApp({
         },
       });
 
-      const normalizedReportMarkdown = normalizeMarkdownForDisplay(response.report.report_markdown);
       const fallbackKnowledgeMarkdown = !hasKnowledgeSummary
         ? formatKnowledgeSnippetsMarkdown(
             response.initial_knowledge_snippets ?? response.knowledge_snippets ?? [],
@@ -1823,7 +1727,7 @@ function WorkspaceApp({
         : "";
 
       updateSessionById(sessionId, (session) => {
-        const nextMessages = normalizeKnowledgeMessageOrder([...session.messages]);
+        const nextMessages = [...session.messages];
         const hasRenderedKnowledge = nextMessages.some(
           (message) =>
             message.kind === "markdown" &&
@@ -1834,19 +1738,8 @@ function WorkspaceApp({
             message.kind === "markdown" &&
             message.content.startsWith(AGENTIC_MESSAGE_PREFIX),
         );
-        const firstAgenticIndex = nextMessages.findIndex(
-          (message) =>
-            message.kind === "markdown" &&
-            message.content.startsWith(AGENTIC_MESSAGE_PREFIX),
-        );
-
         if (fallbackKnowledgeMarkdown && !hasRenderedKnowledge) {
-          const knowledgeMessage = createMessage("assistant", "markdown", fallbackKnowledgeMarkdown);
-          if (firstAgenticIndex >= 0) {
-            nextMessages.splice(firstAgenticIndex, 0, knowledgeMessage);
-          } else {
-            nextMessages.push(knowledgeMessage);
-          }
+          nextMessages.push(createMessage("assistant", "markdown", fallbackKnowledgeMarkdown));
         }
         if (fallbackAgenticMarkdown && !hasRenderedAgentic) {
           nextMessages.push(createMessage("assistant", "markdown", fallbackAgenticMarkdown));
@@ -1860,10 +1753,6 @@ function WorkspaceApp({
             knowledge_snippets: response.knowledge_snippets ?? [],
             retrieval_meta: response.retrieval_meta ?? {},
             agentic_retrieval_rounds: response.agentic_retrieval_rounds ?? [],
-            report: {
-              ...response.report,
-              report_markdown: normalizedReportMarkdown,
-            },
           },
         };
       });
@@ -2135,11 +2024,24 @@ function WorkspaceApp({
       msg.content.toLowerCase().includes(query)
     );
   });
+  const lastTask = activeSession?.messages.slice().reverse().find(item => item.kind === "progress");
+  const taskRunning = integratedReportActive || (isGeneratingInput && inputGeneratingSessionIdRef.current === activeSessionId)
+    || (isGeneratingReport && reportingSessionId === activeSessionId);
+  const taskFailed = integratedReportProgress?.state === "failed" || (lastTask?.meta?.status === "error"
+    && (!integratedReportProgress || lastTask.meta.badge === "草稿阶段") && !/中断|手动停止/.test(lastTask.content));
+  const activityIndicator = taskRunning ? "running" : taskFailed ? "failed" : undefined;
+  const activityHint = taskRunning ? "任务进行中" : taskFailed ? "任务失败，请查看详情" : "查看处理过程";
   const activeLinkedArtifacts = normalizeLinkedArtifacts(
     liveLinkedArtifacts ?? activeSession?.linkedArtifacts ?? [],
   );
 
   async function handleDeleteSession(sessionId: string) {
+    setMobileActionMenuId(null);
+    if (inputGeneratingSessionIdRef.current === sessionId || reportingSessionId === sessionId
+        || (activeSessionId === sessionId && integratedReportActive)) {
+      window.alert("当前档案正在处理，请等待完成或停止生成后再删除。");
+      return;
+    }
     const confirmed = window.confirm("删除会话及其上传资料、历史中间产物和报告文件？此操作不可撤销。");
     if (!confirmed) {
       return;
@@ -2154,6 +2056,7 @@ function WorkspaceApp({
         }
         setErrorMessage("");
         await deleteSession(sessionId);
+        pendingBySession.current.delete(sessionId);
       } catch (error) {
         setErrorMessage(resolveUiErrorMessage(error, "删除会话失败。"));
       }
@@ -2257,7 +2160,7 @@ function WorkspaceApp({
     }
 
     const target = event.target;
-    if (target instanceof HTMLElement && target.closest("button, input, textarea")) {
+    if (target instanceof Element && target.closest("button, input, textarea")) {
       return;
     }
 
@@ -2323,7 +2226,7 @@ function WorkspaceApp({
         title={isDarkMode ? "切换为浅色模式" : "切换为深色模式"}
         aria-label={isDarkMode ? "切换为浅色模式" : "切换为深色模式"}
       >
-        {isDarkMode ? <MoonIcon /> : <SunIcon />}
+        {isDarkMode ? <SunIcon /> : <MoonIcon />}
       </button>
     );
   }
@@ -2333,31 +2236,31 @@ function WorkspaceApp({
       return null;
     }
     return (
-      <div className="admin-header-tabs-shell">
-        <button
-          type="button"
-          className="admin-header-back-btn"
-          onClick={() => setAppView("workspace")}
-          title="返回主界面"
-          aria-label="返回主界面"
-        >
-          <ArrowLeftIcon />
-        </button>
-        <div className="admin-header-tabs" role="tablist" aria-label="管理控制台标签">
-          {ADMIN_TABS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={adminTab === id}
-              className={`admin-header-tab ${adminTab === id ? "is-active" : ""}`}
-              onClick={() => setAdminTab(id)}
-            >
-              <Icon />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+      <div className="admin-header-tabs" role="tablist" aria-label="管理控制台标签"
+        onKeyDown={event => {
+          if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button");
+          const index = ADMIN_TABS.findIndex(tab => tab.id === adminTab);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+            : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+          setAdminTab(ADMIN_TABS[next].id);
+        }}>
+        {ADMIN_TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            tabIndex={adminTab === id ? 0 : -1}
+            aria-selected={adminTab === id}
+            className={`admin-header-tab ${adminTab === id ? "is-active" : ""}`}
+            onClick={() => setAdminTab(id)}
+          >
+            <Icon />
+            <span>{label}</span>
+          </button>
+        ))}
       </div>
     );
   }
@@ -2369,15 +2272,13 @@ function WorkspaceApp({
     return (
       <button
         type="button"
-        className={`theme-toggle-btn admin-console-toggle ${appView === "admin" ? "is-active" : ""}`}
+        className="theme-toggle-btn admin-console-toggle"
         onClick={() => {
-          if (appView !== "admin") {
-            setAppView("admin");
-          }
+          if (integratedReportRef.current?.checkEvidence()) { openStage("facts"); return; }
+          if (integratedReportRef.current?.confirmFeedbackLeave() !== false) setAppView("admin");
         }}
         title="打开管理控制台"
         aria-label="打开管理控制台"
-        aria-pressed={appView === "admin"}
       >
         <ShieldIcon />
       </button>
@@ -2713,7 +2614,7 @@ function WorkspaceApp({
                   >
                     <div
                       className={`session-item ${session.id === activeSessionId ? "active" : ""} ${draggingSessionId === session.id ? "dragging" : ""} ${dragOverSessionId === session.id ? "drag-over" : ""}`}
-                      onClick={() => handleSessionItemClick(session.id)}
+                      onClick={() => { if (editingSessionId !== session.id) handleSessionItemClick(session.id); }}
                       draggable={!isMobileSidebarOpen && !searchQuery.trim() && editingSessionId !== session.id}
                       onDragStart={(event) => handleSessionDragStart(session.id, event)}
                       onDragOver={(event) => handleSessionDragOver(session.id, event)}
@@ -2727,7 +2628,7 @@ function WorkspaceApp({
                     >
                       <div
                         className="session-info"
-                        style={{ flex: 1, minWidth: 0, paddingRight: 8 }}
+                        style={{ flex: 1, minWidth: 0 }}
                       >
                         {editingSessionId === session.id ? (
                           <input
@@ -2736,8 +2637,8 @@ function WorkspaceApp({
                             onChange={(e) => setEditTitle(e.target.value)}
                             onBlur={() => void handleFinishRename(session.id)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") void handleFinishRename(session.id);
-                              if (e.key === "Escape") setEditingSessionId(null);
+                              if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                              if (e.key === "Escape") { e.preventDefault(); setEditingSessionId(null); }
                             }}
                             onClick={(e) => e.stopPropagation()}
                             onMouseDown={(e) => e.stopPropagation()}
@@ -2766,69 +2667,28 @@ function WorkspaceApp({
                             {session.title}
                           </button>
                         )}
-                        {(() => {
-                          const sessionArtifacts = normalizeLinkedArtifacts(session.linkedArtifacts);
-                          if (sessionArtifacts.length === 0) {
-                            return null;
-                          }
-                          return (
-                            <div className="session-linked-files">
-                              {sessionArtifacts.slice(0, 3).map((artifact) => (
-                                <span
-                                  key={`${session.id}-${artifact.category}`}
-                                  className="session-linked-file-chip"
-                                  title={artifact.summary}
-                                >
-                                  {formatSessionArtifactChipLabel(artifact.category, artifact.label)}
-                                </span>
-                              ))}
-                              {sessionArtifacts.length > 3 && (
-                                <span className="session-linked-file-more">
-                                  +{sessionArtifacts.length - 3}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <div className="archive-meta">
+                          {isMobileSidebarOpen && <SessionStatus session={session} online={harnessOnline}
+                            pending={pendingBySession.current.has(session.id)}
+                            identifying={inputGeneratingSessionIdRef.current === session.id}
+                            generating={reportingSessionId === session.id || (activeSessionId === session.id && integratedReportActive)} />}
+                          <time title={new Date(session.updatedAt).toLocaleString("zh-CN")}>{formatSessionCardDate(session.updatedAt)}</time>
+                        </div>
                       </div>
-                      <div className="session-item-right">
-                        <button type="button" className="session-rename-button" title={`重命名 ${session.title}`} onClick={event => handleStartRename(session, event)}><Pencil size={14} /></button>
-                        <span className="session-date">
-                          {formatSessionCardDate(session.createdAt)}
-                        </span>
-                        {isSidebarOpen && (
-                          <>
-                            <button
-                              className="pc-delete-btn"
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                await handleDeleteSession(session.id);
-                              }}
-                              title="删除会话"
-                            >
-                              ×
-                            </button>
-                            <button
-                              className="mobile-action-menu-btn mobile-only"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMobileActionMenuId(mobileActionMenuId === session.id ? null : session.id);
-                              }}
-                            >
-                              <MoreVertIcon />
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      <button type="button" className="archive-more" aria-label={`更多操作 ${session.title}`}
+                        aria-expanded={mobileActionMenuId === session.id}
+                        onClick={event => {
+                          event.stopPropagation();
+                          setMobileActionMenuId(mobileActionMenuId === session.id ? null : session.id);
+                        }}><Ellipsis size={18} /></button>
                     </div>
                     {isMobileSidebarOpen && mobileActionMenuId === session.id && (
-                      <div className="mobile-session-actions-bar mobile-only">
-                        <button onClick={(e) => { e.stopPropagation(); moveSessionUp(session.id); }}>
-                          向上移
-                        </button>
-                        <button onClick={(e) => { e.stopPropagation(); moveSessionDown(session.id); }}>
-                          向下移
-                        </button>
+                      <div className="archive-actions" role="group" aria-label="档案操作">
+                        <button onClick={event => handleStartRename(session, event)}>重命名</button>
+                        <button disabled={Boolean(searchQuery.trim()) || sessions[0]?.id === session.id}
+                          onClick={() => moveSessionUp(session.id)}>上移</button>
+                        <button disabled={Boolean(searchQuery.trim()) || sessions[sessions.length - 1]?.id === session.id}
+                          onClick={() => moveSessionDown(session.id)}>下移</button>
                         <button className="danger" onClick={async (e) => {
                           e.stopPropagation();
                           await handleDeleteSession(session.id);
@@ -2878,7 +2738,7 @@ function WorkspaceApp({
             <button
               ref={archiveTriggerRef}
               className="archive-trigger"
-              onClick={() => setIsMobileSidebarOpen(true)}
+              onClick={() => { setIsActivityOpen(false); setIsMobileSidebarOpen(true); }}
               title="打开档案列表"
               aria-label="打开档案列表"
               aria-expanded={isMobileSidebarOpen}
@@ -2886,20 +2746,24 @@ function WorkspaceApp({
               <PanelLeft size={18} />
             </button>
             {appView === "admin" ? (
-              renderAdminHeaderTabs()
+              <button type="button" className="admin-header-back-btn"
+                onClick={() => setAppView("workspace")} title="返回主界面" aria-label="返回主界面">
+                <ArrowLeftIcon /><span>返回工作台</span>
+              </button>
             ) : (
               <div>
                 <h1 title={activeSession.title}>{activeSession.title}</h1>
               </div>
             )}
           </div>
+          {renderAdminHeaderTabs()}
           {appView === "workspace" && workspaceMode === "legacy" && (
             <nav className="workspace-stages" aria-label="事故处理阶段">
               {([{ id: "materials", label: "整理资料" }, { id: "facts", label: "核对事实" }, { id: "report", label: "查看报告" }] as const).map((step, index) => (
                 <Fragment key={step.id}>
                   {/* 分隔箭头放在按钮之外，三个按钮的内容与选中底色等宽。 */}
                   {index > 0 && <ChevronRight size={12} aria-hidden="true" />}
-                  <button type="button" aria-current={workspaceStage === step.id ? "step" : undefined} onClick={() => setWorkspaceStage(step.id)}>
+                  <button type="button" aria-current={workspaceStage === step.id ? "step" : undefined} onClick={() => openStage(step.id)}>
                     <span>{index + 1}</span>{step.label}
                   </button>
                 </Fragment>
@@ -2907,93 +2771,54 @@ function WorkspaceApp({
             </nav>
           )}
           <div className="page-header-actions">
-            {appView === "workspace" && <button type="button" className="workspace-icon" title="当前档案处理记录（含报告生成过程）" aria-label="当前档案处理记录" aria-pressed={isActivityOpen} onClick={() => setIsActivityOpen(value => !value)}><History size={18} /></button>}
+            {appView === "workspace" && workspaceMode === "legacy" && (
+              <button type="button" className="workspace-icon activity-trigger" data-task={activityIndicator}
+                title={`处理记录 · ${activityHint}`} aria-label="当前档案处理记录" aria-description={activityHint}
+                aria-controls="activity-panel" aria-expanded={isActivityOpen}
+                onClick={() => setIsActivityOpen(value => !value)}>
+                <ListChecks size={19} aria-hidden />
+              </button>
+            )}
             <button type="button" className="workspace-icon" title="模型配置调整" onClick={() => setIsUserModelDrawerOpen(true)}><Settings2 size={18} /></button>
-            {renderHeaderAdminToggle()}
+            {appView === "admin" ? renderThemeToggle() : renderHeaderAdminToggle()}
             <span className="workspace-username" title={`${currentUser.username} · ${isAdminUser ? "管理员" : "普通用户"}`}>{currentUser.username}</span>
             {harnessEnabled && !harnessOnline && appView === "workspace" && <select aria-label="报告模式" value={workspaceMode} onChange={event => void handleWorkspaceModeChange(event.target.value as WorkspaceMode)}><option value="legacy">分析报告</option><option value="report-harness">增强审查</option></select>}
           </div>
         </header>
         {appView === "admin" && isAdminUser ? (
-          <AdminConsole currentUser={currentUser} activeTab={adminTab} />
+          <Suspense fallback={<p role="status">正在加载管理中心…</p>}>
+            <AdminConsole currentUser={currentUser} activeTab={adminTab} />
+          </Suspense>
         ) : (
           <>
             {harnessEnabled && workspaceMode === "report-harness" && !harnessOnline ? (
               <div className="workspace report-harness-workspace">
-                <ReportHarnessPanel
-                  ref={reportHarnessRef}
-                  key={activeSession.id}
-                  sessionId={activeSession.id}
-                  initialDraftJson={activeSession.draftJson}
-                  onPersistDraft={persistHarnessDraft}
-                />
+                <Suspense fallback={<p role="status">正在加载证据工作区…</p>}>
+                  <ReportHarnessPanel
+                    ref={reportHarnessRef}
+                    key={activeSession.id}
+                    sessionId={activeSession.id}
+                    initialDraftJson={activeSession.draftJson}
+                    onPersistDraft={persistHarnessDraft}
+                  />
+                </Suspense>
               </div>
             ) : (
               <>
             <div className="workspace workspace-grid">
-              <section className="panel conversation-panel" hidden={!isActivityOpen} aria-label="当前档案处理记录">
+              <section id="activity-panel" className="panel conversation-panel" hidden={!isActivityOpen} aria-label="当前档案处理记录">
                 <div className="panel-header">
-                  <h2>当前档案处理记录</h2>
+                  <h2>处理记录</h2>
                   <button type="button" className="workspace-icon" title="关闭当前档案处理记录" aria-label="关闭当前档案处理记录" onClick={() => setIsActivityOpen(false)}><X size={18} /></button>
                 </div>
-                <div className="panel-body chat-list" ref={chatListRef}>
-                  {/* 报告生成过程置顶：主区域只显示当前状态，完整步骤与用时集中在处理记录里。 */}
-                  {integratedReportProgress && <ReportProgressCard progress={integratedReportProgress} />}
-                  {activeSession.messages.length === 0 && !integratedReportProgress && (
-                    <div className="conversation-empty">暂无分析记录</div>
-                  )}
-                  {activeSession.messages.map((message, messageIndex) => (
-                    <div
-                      key={`${message.id}-${messageIndex}`}
-                      className={`chat-bubble ${message.role} ${message.kind === "progress" ? "progress-bubble" : ""}`}
-                    >
-                      {message.kind === "progress" ? (
-                        <div className={`progress-card ${message.meta?.status || "running"}`}>
-                          <div className="progress-card-topline">
-                            {message.meta?.badge && <span className="progress-badge">{message.meta.badge}</span>}
-                            <div className="progress-card-status">
-                              {message.meta?.status === "running" ? (
-                                <span className="spinner spinner-dark" />
-                              ) : (
-                                <span className={`progress-indicator ${message.meta?.status || "running"}`}>
-                                  {message.meta?.status === "success" ? "✓" : message.meta?.status === "error" ? "!" : ""}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="progress-card-main">
-                            <strong className="progress-card-title">{message.meta?.title || "处理中"}</strong>
-                            <p className="progress-card-content">{message.content}</p>
-                          </div>
-                          {message.meta?.stages?.length ? (
-                            <div className="progress-stage-list">
-                              {message.meta.stages.map((stage) => (
-                                <div key={`${message.id}-${stage.label}`} className={`progress-stage-item ${stage.state}`}>
-                                  <span className="progress-stage-dot" />
-                                  <span>{stage.label}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : message.kind === "markdown" ? (
-                        <div className="markdown-report markdown-report-compact">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrlTransform} components={reportMarkdownComponents}>
-                            {normalizeMarkdownForDisplay(message.content)}
-                          </ReactMarkdown>
-                        </div>
-                      ) : message.kind === "json" ? (
-                        <pre style={{ fontSize: '12px', margin: 0 }}>{message.content}</pre>
-                      ) : (
-                        <p style={{ margin: 0 }}>{message.content}</p>
-                      )}
-                    </div>
-                  ))}
+                <div className="activity-log" ref={chatListRef}>
+                  {isActivityOpen && <ActivityLog key={activeSession.id} messages={activeSession.messages} progress={integratedReportProgress} />}
                 </div>
               </section>
 
               <section className={`panel review-panel stage-${workspaceStage}`}>
-                <div className="panel-body stage-body">
+                <div ref={stageBody} className="panel-body stage-body">
+                  {harnessOnline && <div className="report-error-host" ref={setReportErrorHost} />}
                   {publicConfigStatus === "failed" && (
                     <div className="error-text" role="alert">读取报告服务配置失败，暂不能生成报告，请刷新页面重试。</div>
                   )}
@@ -3005,12 +2830,13 @@ function WorkspaceApp({
                   {uploadNoticeMessage && <div className="warning-text">{uploadNoticeMessage}</div>}
                   {syncError && <div className="error-text" role="alert">会话记录同步提醒：{syncError}</div>}
 
+                  {hasDraft && workspaceStage === "materials" && <div className="material-summary">
+                    <span>{activeSession.draftMeta?.source_count ? `已归档 ${activeSession.draftMeta.source_count} 项原始资料 · 新增材料将与原件一起识别` : "已有草稿，未关联原件，仅识别本次上传的材料"}</span>
+                    <button className="btn-secondary" onClick={() => openStage("facts")}>核对事实</button>
+                  </div>}
                   {activeLinkedArtifacts.length > 0 && (
-                    <div className="artifact-wall-panel" hidden={workspaceStage !== "materials"}>
-                      <div className="artifact-wall-header">
-                        <h3>本会话关联文件</h3>
-                        <span>{activeLinkedArtifacts.length} 项</span>
-                      </div>
+                    <details className="artifact-wall-panel" hidden={workspaceStage !== "materials"}>
+                      <summary>查看关联资料 · {activeLinkedArtifacts.length} 类</summary>
                       <div className="artifact-wall-grid">
                         {activeLinkedArtifacts.map((artifact) => (
                           <article
@@ -3032,7 +2858,7 @@ function WorkspaceApp({
                           </article>
                         ))}
                       </div>
-                    </div>
+                    </details>
                   )}
 
                   <input
@@ -3045,40 +2871,58 @@ function WorkspaceApp({
                   />
 
                   <div className="materials-stage-host" hidden={workspaceStage !== "materials"}>
-                    {shouldShowUploadWorkbench ? <MaterialsWorkspace
+                    {hasLegacyReport && !harnessOnline ? <div className="saved-material-note">旧版报告的原始资料已归档，请新建档案进行识别。</div> : <MaterialsWorkspace
                       key={activeSession.id}
+                      supplement={hasDraft}
                       groups={pendingUploadGroups}
                       limits={publicAppConfig.upload_limits}
-                      busy={isGeneratingInput}
+                      busy={isGeneratingInput && inputGeneratingSessionIdRef.current === activeSession.id}
+                      blocked={isGeneratingInput || integratedReportBusy || isGeneratingReport || publicConfigStatus !== "ready"}
                       onAdd={handleTriggerUploadClick}
                       onDropFiles={handleAppendFiles}
+                      onReclassify={handleReclassify}
                       onRemove={handleRemovePendingFile}
                       onGenerate={() => void handleGenerateInput()}
-                    /> : <div className="saved-material-note">当前档案的资料已处理，可查看关联资料或继续核对事实。<button type="button" className="btn-secondary" onClick={() => setWorkspaceStage("facts")}>核对事实</button></div>}
+                    />}
                   </div>
 
-                  {!activeSession.draftJson && workspaceStage === "facts" && <div className="stage-empty"><ClipboardList size={40} /><h2>尚未生成事故事实</h2><button type="button" className="btn-secondary" onClick={() => setWorkspaceStage("materials")}>整理资料</button></div>}
+                  {!activeSession.draftJson && workspaceStage === "facts" && <div className="stage-empty"><ClipboardList size={40} /><h2>尚未生成事故事实</h2><button type="button" className="btn-secondary" onClick={() => openStage("materials")}>整理资料</button></div>}
                   {activeSession.draftJson && (
                     <div className="facts-stage-host" hidden={workspaceStage !== "facts"}>
                        <div className="accident-section-heading">
                           <h3>事故信息</h3>
+                          {(!activeSession.reportResult || harnessOnline) && <button type="button" className="btn-secondary append-media" onClick={() => openStage("materials")}>追加图片或视频</button>}
                           {activeSession.draftMeta?.media_type && (
                             <span className="tag">
                               {activeSession.draftMeta.media_type === "video"
-                                ? "📹 视频识别"
+                                ? "视频识别"
                                 : activeSession.draftMeta.media_type === "mixed"
-                                  ? "🧩 多源识别"
-                                  : "🖼️ 照片识别"}
+                                  ? "多源识别"
+                                  : "照片识别"}
                             </span>
                           )}
                        </div>
                        {activeSession.reportResult && !harnessOnline && <p className="facts-readonly-note">这是本报告使用的事故事实，当前只读。</p>}
+                       {review?.sessionId === activeSession.id && review.changes.length > 0 && (
+                         <details className="fact-differences">
+                           <summary>重新识别有 {review.changes.length} 项差异，展开核对</summary>
+                           {review.changes.map(({field, before, after, retained}) => (
+                             <div key={field}>
+                               <strong>{field} · {retained ? "已保留原值" : "已采用新值"}</strong>
+                               <p>原值　{before || "空"}</p>
+                               <p>新识别　{after || "空"}</p>
+                             </div>
+                           ))}
+                         </details>
+                       )}
                        <JsonTableEditor 
+                          evidenceHostRef={harnessOnline ? setEvidenceHost : undefined}
                           initialJson={activeSession.draftJson}
                           resetKey={activeSession.id}
+                          confirmLabel={hasRuns ? "确认事实并生成新报告" : undefined}
                           onAutoSave={handleAutoSaveDraft}
                           onConfirm={handleConfirmAndGenerateReport}
-                          disabled={Boolean(activeSession.reportResult && !harnessOnline) || publicConfigStatus !== "ready"
+                          disabled={isGeneratingInput || Boolean(activeSession.reportResult && !harnessOnline) || publicConfigStatus !== "ready"
                             || (harnessOnline && publicAppConfig.report_harness?.available === false)
                             || (harnessOnline ? integratedReportBusy : isGeneratingReport)}
                           isGeneratingReport={harnessOnline ? integratedReportActive : isGeneratingReport && activeSession.id === reportingSessionId}
@@ -3100,10 +2944,16 @@ function WorkspaceApp({
                     onCancellingChange={setIntegratedReportCancelling}
                     onStatusChange={setIntegratedReportStatus}
                     onProgressChange={setIntegratedReportProgress}
+                    onShowActivity={() => setIsActivityOpen(true)}
+                    activityOpen={isActivityOpen}
+                    errorHost={reportErrorHost}
+                    evidenceHost={evidenceHost}
                     onRunsLoaded={handleIntegratedRunsLoaded}
+                    hasDraft={hasDraft}
+                    onPrepare={() => openStage(hasDraft ? "facts" : "materials")}
                   />}
 
-                  {!harnessOnline && !activeSession.reportResult && <div className="stage-empty"><FileText size={40} /><h2>{isGeneratingReport ? "正在生成分析报告" : "尚无分析报告"}</h2>{isGeneratingReport ? <><p>专家意见与报告生成可能需要一些时间，当前档案处理记录会持续更新。</p><button type="button" className="btn-danger" onClick={handleStopReportGeneration}>停止生成</button></> : <button type="button" className="btn-secondary" onClick={() => setWorkspaceStage("facts")}>核对事实</button>}</div>}
+                  {!harnessOnline && !activeSession.reportResult && <div className="stage-empty"><FileText size={40} /><h2>{isGeneratingReport ? "正在生成分析报告" : "尚无分析报告"}</h2>{isGeneratingReport ? <><p>专家意见与报告生成可能需要一些时间，当前档案处理记录会持续更新。</p><button type="button" className="btn-danger" onClick={handleStopReportGeneration}>停止生成</button></> : <button type="button" className="btn-secondary" onClick={() => openStage("facts")}>核对事实</button>}</div>}
                   {activeSession.reportResult && !harnessOnline && (
                 <div>
                   <div className="report-export-ribbon">
@@ -3308,16 +3158,9 @@ function WorkspaceApp({
                   <div>
                     <h3 className="content-section-title">分析研判报告正文</h3>
                     <div className="report-surface markdown-report">
-                      {(() => {
-                        const normalized = normalizeMarkdownForDisplay(activeSession.reportResult.report.report_markdown);
-                        return normalized ? (
-                          <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrlTransform} components={reportMarkdownComponents}>
-                            {normalized}
-                          </ReactMarkdown>
-                        ) : (
-                          <p style={{ margin: 0, color: "#8a8a8a" }}>暂无报告内容。</p>
-                        );
-                      })()}
+                      {activeSession.reportResult.report.report_markdown.trim()
+                        ? <ReportMarkdown source={activeSession.reportResult.report.report_markdown} />
+                        : <p className="report-empty">暂无报告内容。</p>}
                     </div>
                   </div>
                 </div>

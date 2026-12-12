@@ -3,7 +3,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useChatHistory, type ChatSession } from "./useChatHistory";
+import { useChatHistory } from "./useChatHistory";
 import type { ChatSessionApiRecord, ChatSessionUpsertPayload } from "./types";
 
 const api = vi.hoisted(() => ({

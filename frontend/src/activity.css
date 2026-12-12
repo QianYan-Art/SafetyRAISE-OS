@@ -1,0 +1,40 @@
+#activity-panel { display:flex; flex-direction:column; min-height:0; border-radius:0 }
+#activity-panel .panel-header { flex:none; align-items:center; border-bottom:1px solid var(--border-color) }
+#activity-panel h2 { margin:0; font-size:16px; font-weight:600 }
+.activity-log { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 20px 24px; font-size:13px; line-height:1.6; color:var(--workbench-text) }
+.activity-entry { --tone:var(--success-color); padding:10px 0; border-bottom:1px solid var(--border-color) }
+.activity-entry[data-tone=running] { --tone:var(--primary-color) }
+.activity-entry[data-tone=warning] { --tone:var(--warning-color) }
+.activity-entry[data-tone=error] { --tone:var(--danger-color) }
+.activity-heading { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; border:0; background:none; padding:0; font:inherit; color:inherit; text-align:left }
+.activity-heading strong { font-size:14px; font-weight:600; flex:none }
+.activity-state { margin-left:auto; color:var(--tone); text-align:right; overflow-wrap:anywhere }
+.activity-chevron,.activity-heading>svg { flex:none; color:var(--workbench-muted) }
+.activity-heading[aria-expanded=true] .activity-chevron { transform:rotate(180deg) }
+.activity-duration,.activity-time,.activity-empty { color:var(--workbench-muted); font-size:12px; font-variant-numeric:tabular-nums }
+.activity-duration,.activity-empty { display:flex; align-items:center; gap:6px }
+.activity-duration { margin:-4px 0 8px 25px }
+.activity-empty { flex-direction:column; padding:64px 0; gap:12px }
+.activity-details p { margin:0 0 10px; overflow-wrap:anywhere; color:var(--workbench-muted) }
+.activity-details ol { margin:6px 0 8px; padding:0; list-style:none }
+.activity-details li { position:relative; display:grid; align-items:start; grid-template-columns:18px minmax(0,1fr) auto; gap:10px; padding:8px 0; overflow-wrap:anywhere }
+.activity-details li:not(:last-child)::before { content:""; position:absolute; left:8px; top:24px; bottom:-10px; width:1px; background:var(--border-color) }
+.activity-marker { display:grid; place-items:center; z-index:1; margin-top:2px; border-radius:50%; width:18px; height:18px; background:var(--bg-subtle); color:var(--workbench-muted) }
+.activity-details [data-state=running] { color:var(--primary-color); font-weight:600 }
+.activity-details [data-state=error] { color:var(--danger-color) }
+.activity-details [data-state=error] .activity-marker { color:inherit }
+.activity-details [data-state=running] .activity-marker { background:var(--primary-soft); color:inherit }
+.activity-details [data-state=running] .activity-marker::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor }
+@media(prefers-reduced-motion:no-preference) {
+  .activity-chevron { transition:transform .16s ease }
+  .activity-details { animation:stage-enter .16s ease-out }
+  .activity-details [data-state=running] .activity-marker::before { animation:archive-pulse 1.6s ease-in-out infinite }
+}
+
+.evidence-workspace .activity-trigger { position:relative }
+.evidence-workspace .activity-trigger[data-task=running] { color:var(--primary-color) }
+.activity-trigger[data-task]::after { content:""; position:absolute; top:6px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--primary-color); box-shadow:0 0 0 2px var(--workbench-surface); pointer-events:none }
+.activity-trigger[data-task=failed]::after { background:var(--danger-color) }
+@media(prefers-reduced-motion:no-preference) {
+  .activity-trigger[data-task=running]::after,.report-statusline[data-tone=running] .report-state-dot { animation:archive-pulse 1.6s ease-in-out infinite }
+}

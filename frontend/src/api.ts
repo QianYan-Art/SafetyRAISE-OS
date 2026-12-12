@@ -1095,3 +1095,21 @@ function parseDownloadFileName(contentDisposition: string | null, fallback: stri
 
   return fallback;
 }
+
+/** 只复用该档案的原始上传，排除关键帧；缺少任何原件都不能静默重建。 */
+export async function fetchOriginalUploads(sessionId: string, count: number) {
+  const category = "images_and_keyframes";
+  const detail = await fetchChatSessionLinkedArtifactDetail(sessionId, category);
+  const originals = detail.assets.filter(asset => ["upload_image", "upload_video"].includes(asset.kind));
+  if (originals.length !== count) throw new Error("原始资料不完整，已停止识别并保留原草稿。");
+  const files: {file: File; groupId: string}[] = [];
+  for (const asset of originals) {
+    if (!asset.category_id) throw new Error("原始资料缺少分类，无法合并。");
+    const response = await authFetch(buildChatSessionLinkedArtifactAssetUrl(sessionId, category, asset.asset_id));
+    if (response.status !== 200) throw new Error("无法读取原始资料，请稍后重试。");
+    const blob = await response.blob();
+    if (!blob.size) throw new Error("原始资料为空，已停止识别。");
+    files.push({groupId: asset.category_id, file: new File([blob], asset.file_name, {type: blob.type})});
+  }
+  return files;
+}

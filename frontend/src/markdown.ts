@@ -4,9 +4,25 @@ const SPACED_STRONG_LABEL = /\*\*\s*([^\n*]+?[：:])\s+\*\*(?=\S)/g;
 const TIGHT_STRONG_LABEL = /\*\*([^\n*]+?[：:])\*\*(?=\S)/g;
 
 export function normalizeMarkdownForDisplay(source: string): string {
-  let content = (source || "")
+  // 围栏内的示例和行内代码按原文保留。只修复正文，避免把表格中的换行拆成新行。
+  if (!source) return "";
+  const wrapped = /^`{3}(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n`{3}$/i.exec(source.trim());
+  const markdown = wrapped && !/^`{3}/m.test(wrapped[1]) ? wrapped[1] : source;
+  const literals: string[] = [];
+  let token = "MD_LITERAL_";
+  while (source.includes(token)) token += "_";
+  // 在 Markdown 解析之前保护公式的反斜线、下划线和竖线。保留原始定界符，不推断数学含义。
+  const protectedSource = markdown.replace(/^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\2[ \t]*\r?$|(`+)[^`\n]+?\3|^ {0,3}(?:\$\$[^`]*?\$\$|\\\[[^`]*?\\\])[ \t]*\r?$|\\\([^`\n]*?\\\)|(?<![\\$])\$(?![\s$])[^\n$`]+?(?<![\\\s])\$(?!\$)/gm,
+    (value: string, indent, _fence, inline, offset: number) => {
+      if (indent !== undefined || inline) return token + literals.push(value) + ";";
+      const math = value.trim();
+      const block = math.startsWith("$$") || math.startsWith("\\[");
+      const line = markdown.slice(markdown.lastIndexOf("\n", offset) + 1, offset);
+      const text = line.includes("|") ? math.replace(/(?<!\\)\|/g, "\\|") : math;
+      return token + literals.push(block ? "```math\n" + math + "\n```" : "`" + text + "`") + ";";
+    });
+  let content = protectedSource
     .replace(/\r\n?/g, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
     .replace(/\u00a0/g, " ")
     .trim();
   if (!content) {
@@ -58,11 +74,12 @@ export function normalizeMarkdownForDisplay(source: string): string {
       padded.push("");
     }
 
-    padded.push(isTableLine && trimmed && !trimmed.endsWith("|") ? `${line} |` : line);
+    padded.push(line);
 
-    if (!isTableLine && index > 0 && lines[index - 1].trim().startsWith("|") && trimmed) {
+    if (!isTableLine && !trimmed.includes("|") && index > 0 && lines[index - 1].trim().startsWith("|") && trimmed) {
       padded.splice(padded.length - 1, 0, "");
     }
   }
-  return padded.join("\n").trim();
+  return padded.join("\n").trim().replace(new RegExp(token + "(\\d+);", "g"),
+    (_, index) => literals[Number(index) - 1]);
 }
