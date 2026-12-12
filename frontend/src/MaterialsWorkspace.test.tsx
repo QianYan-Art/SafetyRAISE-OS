@@ -129,7 +129,7 @@ describe("MaterialsWorkspace", () => {
     expect(screen.getByRole("button", { name: /^视频/ })).not.toBeNull();
     expect(screen.getByRole("button", { name: /^隐私处理/ })).not.toBeNull();
     const destination = screen.getByRole("combobox", { name: "上传分类" });
-    expect(screen.getByText("图片归入事故概况，视频归入视频")).not.toBeNull();
+    expect(screen.getByText(/按文件类型.*图片.*事故概况.*视频.*视频/)).not.toBeNull();
     await user.selectOptions(destination, "accident_overview");
     expect(screen.getAllByText("事故概况").length).toBeGreaterThan(0);
 

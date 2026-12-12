@@ -1,6 +1,6 @@
 import { lazy, Suspense, ChangeEvent, DragEvent, Fragment, KeyboardEvent as ReactKeyboardEvent, MouseEvent, TouchEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ReportMarkdown } from "./ReportMarkdown";
-import { PanelLeft, X, Settings2, ListChecks, Ellipsis, ChevronRight, FileText, ClipboardList } from "lucide-react";
+import { PanelLeft, X, Settings2, ListChecks, Ellipsis, ChevronsUpDown, ChevronRight, FileText, ClipboardList } from "lucide-react";
 import { SessionStatus } from "./SessionStatus";
 import { MaterialsWorkspace } from "./MaterialsWorkspace";
 import { useDialogFocus } from "./useDialogFocus";
@@ -2551,7 +2551,7 @@ function WorkspaceApp({
           {isSidebarOpen && (
             <div className="sidebar-logo">
               <img src="/logo.png" alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-              <span>SafetyRAISE<small>事故分析</small></span>
+              <span>SafetyRAISE</span>
             </div>
           )}
           <button 
@@ -2716,6 +2716,7 @@ function WorkspaceApp({
               type="button"
               className={`sidebar-account-chip sidebar-account-trigger ${isAccountMenuOpen ? "is-open" : ""}`}
               onClick={() => setIsAccountMenuOpen((current) => !current)}
+              aria-expanded={isAccountMenuOpen}
               aria-label="打开账号菜单"
               title="打开账号菜单"
             >
@@ -2726,6 +2727,7 @@ function WorkspaceApp({
                   <span>{isAdminUser ? "管理员" : "普通用户"}</span>
                 </div>
               )}
+              <ChevronsUpDown aria-hidden size={16} />
             </button>
             {renderAccountMenu()}
           </div>

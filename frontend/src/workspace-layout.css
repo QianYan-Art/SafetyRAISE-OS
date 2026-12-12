@@ -8,10 +8,11 @@
 .evidence-workspace .main-content{width:100%;min-width:0;overflow:hidden}
 .evidence-workspace .sidebar.archive-drawer{position:fixed;inset:0 auto 0 0;width:min(288px,calc(100vw - 32px));height:100dvh;transform:none;z-index:1001;display:flex;background:var(--bg-subtle);box-shadow:8px 0 32px #182b4424}
 .evidence-workspace .mobile-overlay{display:block;position:fixed;inset:0;z-index:1000;background:var(--color-backdrop)}
-.evidence-workspace .sidebar-header{padding:20px;height:90px;flex-shrink:0}
-.evidence-workspace .sidebar-logo{gap:9px;color:var(--workbench-text);font-weight: 600;font-size:16px}
-.evidence-workspace .sidebar-logo img{width:32px;height:32px}
-.evidence-workspace .sidebar-logo small{display:block;font-size:12px;font-weight:400;color:var(--workbench-muted)}
+.evidence-workspace .sidebar-header { padding:0 16px 0 20px; height:72px; flex-shrink:0 }
+.evidence-workspace .sidebar-logo { gap:10px; color:var(--workbench-text); font-weight:600; font-size:17px; line-height:1.2; letter-spacing:-.35px }
+.evidence-workspace .sidebar-logo img { width:32px; height:32px; transform:scale(1.12) }
+.archive-drawer .toggle-sidebar-btn { width:36px; height:36px }
+.archive-drawer .toggle-sidebar-btn:focus-visible { outline-offset:-3px }
 .evidence-workspace .sidebar-menu{padding:0 20px}
 .evidence-workspace .sidebar-menu-btn{border-radius:var(--radius-control);font-size:13px;min-height:40px;padding:10px 12px}
 .evidence-workspace .sidebar-menu-btn:first-child{background:var(--workbench-surface);border:1px solid var(--border-color);color:var(--workbench-text)}
@@ -20,10 +21,12 @@
 .evidence-workspace .session-item{padding:12px;min-height:60px;border-radius:var(--radius-card);gap:8px}
 .evidence-workspace .session-title{font-size:13px;text-align:left;color:inherit}
 .evidence-workspace .session-date{font-size: 12px}
-.evidence-workspace .sidebar-footer{padding:16px 20px}
-.evidence-workspace .sidebar-account-chip{border-radius:var(--radius-control);background:none;padding:8px 0;box-shadow:none}
-.evidence-workspace .sidebar-account-copy{min-width:0}
-.evidence-workspace .sidebar-account-copy strong{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+.evidence-workspace .sidebar-footer { padding:8px 12px max(12px,env(safe-area-inset-bottom)); border-top:1px solid var(--border-color) }
+.evidence-workspace .sidebar-account-chip { gap:10px; padding:10px 8px; background:none; border-radius:var(--radius-control); box-shadow:none }
+.evidence-workspace .sidebar-account-trigger:is(:hover,.is-open) { background:var(--workbench-surface); transform:none }
+.evidence-workspace .sidebar-account-copy { flex:1; min-width:0; gap:1px; line-height:1.35 }
+.evidence-workspace .sidebar-account-copy strong { font-size:14px; font-weight:600 }
+.sidebar-account-chip > svg { flex:none; color:var(--workbench-muted) }
 .evidence-workspace .account-popover{max-width:calc(100vw - 45px)}
 .evidence-workspace .account-popover-item{font-size:13px;font-weight:500}
 .evidence-workspace .page-header{height:72px;min-height:72px;padding:0 32px;gap:20px;flex-wrap:nowrap;overflow:hidden;scrollbar-gutter:stable}

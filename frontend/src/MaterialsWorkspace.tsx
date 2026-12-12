@@ -228,7 +228,7 @@ export function MaterialsWorkspace({
   const automatic = addGroupId === AUTO_DESTINATION;
   const addGroup = orderedGroups.find((group) => group.id === addGroupId);
   const addGroupLabel = friendlyGroupLabel(addGroup, addGroupId);
-  const addGroupTitle = automatic ? "自动分类（图片归入事故概况，视频归入视频）" : addGroup?.label ?? "";
+  const addGroupTitle = automatic ? "自动分类（按文件类型分组）" : addGroup?.label ?? "";
   const activeTitle = activeGroupId === ALL_GROUP_ID ? "全部资料" : friendlyGroupLabel(activeGroup);
 
   useEffect(() => {
@@ -397,7 +397,7 @@ export function MaterialsWorkspace({
       <div className="materials-workspace-main">
         <header className="materials-toolbar">
           <div className="materials-toolbar-heading">
-            <div>
+            <div className={activeGroupId === ALL_GROUP_ID ? "materials-all-heading" : undefined}>
               <h2>{activeTitle}</h2>
               {activeGroupId === ALL_GROUP_ID ? (
                 <label className="upload-destination">
@@ -412,43 +412,41 @@ export function MaterialsWorkspace({
             </div>
             {visibleMaterials.length > 0 && <span className="materials-toolbar-count">{visibleMaterials.length} 项</span>}
           </div>
-          <div className="materials-toolbar-actions">
-            <button
-              type="button"
-              className={`materials-icon-button ${viewMode === "grid" ? "is-pressed" : ""}`}
-              aria-label="缩略图视图"
-              title="缩略图视图"
-              aria-pressed={viewMode === "grid"}
-              onClick={() => setViewMode("grid")}
-            >
-              <Grid2X2 aria-hidden size={17} />
-            </button>
-            <button
-              type="button"
-              className={`materials-icon-button ${viewMode === "list" ? "is-pressed" : ""}`}
-              aria-label="列表视图"
-              title="列表视图"
-              aria-pressed={viewMode === "list"}
-              onClick={() => setViewMode("list")}
-            >
-              <List aria-hidden size={17} />
-            </button>
-            {visibleMaterials.length > 0 ? (
-              <>
-                <span className="materials-toolbar-divider" aria-hidden />
-                <button
-                  type="button"
-                  className="materials-button materials-button-secondary materials-button-compact"
-                  onClick={handleAdd}
-                  disabled={busy || (!automatic && !addGroup)}
-                  title={`添加到${addGroupTitle}`}
-                >
-                  <Plus aria-hidden size={15} />
-                  添加资料
-                </button>
-              </>
-            ) : null}
-          </div>
+          {visibleMaterials.length > 0 && (
+            <div className="materials-toolbar-actions">
+              <button
+                type="button"
+                className={`materials-icon-button ${viewMode === "grid" ? "is-pressed" : ""}`}
+                aria-label="缩略图视图"
+                title="缩略图视图"
+                aria-pressed={viewMode === "grid"}
+                onClick={() => setViewMode("grid")}
+              >
+                <Grid2X2 aria-hidden size={17} />
+              </button>
+              <button
+                type="button"
+                className={`materials-icon-button ${viewMode === "list" ? "is-pressed" : ""}`}
+                aria-label="列表视图"
+                title="列表视图"
+                aria-pressed={viewMode === "list"}
+                onClick={() => setViewMode("list")}
+              >
+                <List aria-hidden size={17} />
+              </button>
+              <span className="materials-toolbar-divider" aria-hidden />
+              <button
+                type="button"
+                className="materials-button materials-button-secondary materials-button-compact"
+                onClick={handleAdd}
+                disabled={busy || (!automatic && !addGroup)}
+                title={`添加到${addGroupTitle}`}
+              >
+                <Plus aria-hidden size={15} />
+                添加资料
+              </button>
+            </div>
+          )}
         </header>
 
         <div
@@ -475,7 +473,7 @@ export function MaterialsWorkspace({
                 <Plus aria-hidden size={16} />
                 {activeGroupId === ALL_GROUP_ID ? "添加图片或视频" : `添加到${addGroupLabel}`}
               </button>
-              <p>{automatic ? "图片归入事故概况，视频归入视频" : "也可将文件拖到这里"}</p>
+              <p>{automatic ? "按文件类型分组，图片放入「事故概况」，视频放入「视频」" : "也可将文件拖到这里"}</p>
               <div className="materials-file-types" aria-label="支持图片和视频">
                 <ImageIcon aria-hidden size={14} />
                 <span>JPG / PNG</span>

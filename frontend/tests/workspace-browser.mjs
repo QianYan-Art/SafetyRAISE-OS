@@ -148,11 +148,14 @@ try {
     assert(gridView && listView && addFiles && gridView.width === gridView.height &&
       gridView.height === listView.height && listView.height === addFiles.height &&
       Math.abs(gridView.y - listView.y) <= 1, `${role}/${width} 资料视图按钮应为正方形且与添加按钮等高`);
+    const category = await page.getByLabel("上传分类").boundingBox();
+    const heading = await page.getByRole("heading", {name: "全部资料", exact: true}).boundingBox();
+    assert(category && heading && heading.x + heading.width < category.x &&
+      Math.abs(heading.y + heading.height / 2 - category.y - category.height / 2) < 2,
+      `${role}/${width} 全部资料和上传分类应在同一行居中对齐`);
     if (width <= 600) {
-      const category = await page.getByLabel("上传分类").boundingBox();
-      assert(category && Math.abs(category.y - addFiles.y) <= 1 &&
-        Math.abs(listView.x + listView.width - addFiles.x - addFiles.width) <= 1,
-        `${role}/${width} 分类和添加按钮应同排，右端与视图切换对齐`);
+      assert(Math.abs(listView.y - addFiles.y) <= 1 && listView.x + listView.width <= addFiles.x,
+        `${role}/${width} 视图和添加按钮应同排且不重叠`);
     }
     const materialTrigger = page.getByRole("button", { name: "打开资料详情：logo.png" });
     await materialTrigger.click();
