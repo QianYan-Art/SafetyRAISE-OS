@@ -6,7 +6,8 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_current_user
-from app.api.routes_report_runs import ReportRunBodyLimit, get_report_run_service, router
+from app.api.body_limit import JsonRequestBodyLimit
+from app.api.routes_report_runs import get_report_run_service, router
 from app.services.auth_service import AuthenticatedUser
 from app.services.report_run_service import ReportRunService
 from tests.harness_fixtures import MemoryStore, SyntheticRoles, dependencies
@@ -16,7 +17,7 @@ def http_app(store=None, profile="synthetic_test", roles=None):
     roles = roles or SyntheticRoles()
     service = ReportRunService(store or MemoryStore(), dependencies(roles, profile))
     app = FastAPI()
-    app.add_middleware(ReportRunBodyLimit)
+    app.add_middleware(JsonRequestBodyLimit)
     app.include_router(router)
 
     def synthetic_identity(authorization: str | None = Header(None)):

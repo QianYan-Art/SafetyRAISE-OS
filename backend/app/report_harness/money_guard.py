@@ -1302,17 +1302,6 @@ class VersionedMoneyGuardHTTPAttemptClient(MoneyGuardHTTPAttemptClient):
             self._active_attempt_ids.add(attempt_id)
             return attempt_id
 
-    def _attempt_is_reserved(self, attempt_id: int) -> bool:
-        connection = self._connect()
-        try:
-            row = connection.execute(
-                "SELECT state FROM money_guard_attempts WHERE attempt_id = ?",
-                (attempt_id,),
-            ).fetchone()
-        finally:
-            connection.close()
-        return row is not None and row[0] == "reserved"
-
     async def attempt(self, role: str, payload: dict, timeout: float) -> dict:
         try:
             self._ensure_open()

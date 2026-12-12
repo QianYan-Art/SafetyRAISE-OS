@@ -7,7 +7,8 @@ import httpx
 
 from app.core.json_parser import extract_json_from_text
 from app.core.exceptions import ModelTimeoutError, ProviderError
-from app.core.model_requests import omit_explicit_token_limits
+from app.core.model_output import extract_message_text
+from app.core.model_requests import model_json_headers, omit_explicit_token_limits
 from app.core.outbound_url import (
     DEFAULT_MAX_RESPONSE_BYTES,
     create_safe_http_client,
@@ -16,8 +17,7 @@ from app.core.outbound_url import (
 from app.core.settings import ReportModelSettings
 from app.providers.llm.base import BaseLLMProvider, LLMGenerateResult, LLMToolCall
 from app.providers.llm.lmstudio_compat import (
-    build_lmstudio_models_urls,
-    build_models_url,
+    health_probe_urls,
     probe_lmstudio_model,
     resolve_lmstudio_compatibility,
 )
@@ -111,10 +111,7 @@ class OpenAIReportProvider(BaseLLMProvider):
                 user_prompt=user_prompt,
                 tools=tools,
             )
-            headers = {
-                "Authorization": f"Bearer {self.endpoint_api_keys[endpoint.name]}",
-                "Content-Type": "application/json",
-            }
+            headers = model_json_headers(self.endpoint_api_keys[endpoint.name])
             client = self._clients[endpoint.name]
 
             for attempt in range(1, self.config.retry.max_attempts_per_endpoint + 1):
@@ -236,8 +233,8 @@ class OpenAIReportProvider(BaseLLMProvider):
 
     def health_check(self) -> bool:
         for endpoint in self.config.iter_endpoints_by_priority():
-            headers = {"Authorization": f"Bearer {self.endpoint_api_keys[endpoint.name]}"}
-            for url in self._health_probe_urls(endpoint):
+            headers = model_json_headers(self.endpoint_api_keys[endpoint.name])
+            for url in health_probe_urls(endpoint.url, self._lmstudio_by_endpoint[endpoint.name]):
                 try:
                     resp = self._clients[endpoint.name].get(url, headers=headers)
                     resp.raise_for_status()
@@ -293,7 +290,7 @@ class OpenAIReportProvider(BaseLLMProvider):
         reasoning_content = self._extract_reasoning_content(message)
         reasoning_details = message.get("reasoning_details")
         return LLMGenerateResult(
-            content=self._extract_content(message.get("content")),
+            content=extract_message_text(message.get("content")),
             tool_calls=self._extract_tool_calls(message),
             reasoning_content=reasoning_content,
             response_metadata={
@@ -335,7 +332,7 @@ class OpenAIReportProvider(BaseLLMProvider):
     @staticmethod
     def _extract_reasoning_content(message: dict[str, Any]) -> str:
         for field_name in ("reasoning_content", "reasoning"):
-            extracted = OpenAIReportProvider._extract_content(message.get(field_name))
+            extracted = extract_message_text(message.get(field_name))
             if extracted:
                 return extracted
         reasoning_details = message.get("reasoning_details")
@@ -346,25 +343,10 @@ class OpenAIReportProvider(BaseLLMProvider):
             if not isinstance(item, dict):
                 continue
             for key in ("text", "reasoning", "summary"):
-                extracted = OpenAIReportProvider._extract_content(item.get(key))
+                extracted = extract_message_text(item.get(key))
                 if extracted:
                     parts.append(extracted)
         return "\n".join(parts).strip()
-
-    @staticmethod
-    def _extract_content(content: Any) -> str:
-        if isinstance(content, str):
-            return content.strip()
-        if isinstance(content, list):
-            parts: list[str] = []
-            for item in content:
-                if not isinstance(item, dict):
-                    continue
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-            return "\n".join(parts).strip()
-        return ""
 
     @staticmethod
     def _parse_tool_arguments(raw_arguments: Any) -> dict[str, Any]:
@@ -425,7 +407,7 @@ class OpenAIReportProvider(BaseLLMProvider):
 
         probe = probe_lmstudio_model(
             client=self._clients[endpoint.name],
-            headers=self._build_headers(endpoint.name),
+            headers=model_json_headers(self.endpoint_api_keys[endpoint.name]),
             chat_completions_url=lmstudio.chat_completions_url,
             model_name=model_name,
         )
@@ -456,12 +438,6 @@ class OpenAIReportProvider(BaseLLMProvider):
             probe.loaded,
         )
 
-    def _health_probe_urls(self, endpoint) -> list[str]:  # noqa: ANN001
-        lmstudio = self._lmstudio_by_endpoint[endpoint.name]
-        if lmstudio.enabled:
-            return build_lmstudio_models_urls(lmstudio.chat_completions_url)
-        return [build_models_url(endpoint.url)]
-
     def _ensure_lmstudio_residency(self, endpoint, model_name: str) -> None:  # noqa: ANN001
         lmstudio = self._lmstudio_by_endpoint[endpoint.name]
         if self._lmstudio_residency_manager is None or not lmstudio.enabled:
@@ -476,9 +452,3 @@ class OpenAIReportProvider(BaseLLMProvider):
             ),
             companion_specs=self._lmstudio_residency_companions,
         )
-
-    def _build_headers(self, endpoint_name: str) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.endpoint_api_keys[endpoint_name]}",
-            "Content-Type": "application/json",
-        }

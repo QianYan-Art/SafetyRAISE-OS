@@ -10,14 +10,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.deps import get_optional_current_user, get_readiness_service, get_settings
-from app.api.error_handling import build_error_response, register_exception_handlers
+from app.api.body_limit import JsonRequestBodyLimit
+from app.api.error_handling import register_exception_handlers
 from app.api.routes_admin import router as admin_router
 from app.api.routes_app_config import router as app_config_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_chat_sessions import router as chat_session_router
 from app.api.routes_input import router as input_router
 from app.api.routes_report import router as report_router
-from app.api.routes_report_runs import ReportRunBodyLimit, router as report_run_router
+from app.api.routes_report_runs import router as report_run_router
 from app.api.routes_report_evidence import router as report_evidence_router
 from app.api.routes_report_feedback import (
     admin_router as report_feedback_admin_router,
@@ -38,67 +39,6 @@ logger = logging.getLogger(__name__)
 # 就绪接口无需登录：对外只给状态与固定提示，异常详情、服务器路径、内部端点与模型名只写日志。
 _READINESS_PUBLIC_KEYS = frozenset({"status", "ready", "checks", "ok", "message"})
 _DEFAULT_DEV_CORS_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
-_AUTH_BODY_LIMIT_BYTES = 64 * 1024
-_STANDARD_JSON_BODY_LIMIT_BYTES = 2 * 1024 * 1024
-
-
-class JsonRequestBodyLimit:
-    """对非上传的 API JSON 路由在解析前执行实际字节上限控制，防止超大请求体耗尽内存。"""
-
-    def __init__(self, app):
-        self.app = app
-
-    @staticmethod
-    def _resolve_limit(path: str) -> int | None:
-        if path.startswith("/api/v1/auth/"):
-            return _AUTH_BODY_LIMIT_BYTES
-        if path == "/api/v1/inputs/generate-from-upload":
-            return None
-        if path.startswith("/api/v1/report-runs") or (
-            path.startswith("/api/v1/chat-sessions/") and path.endswith("/report-evidence")
-        ):
-            # 仍交由更严格的 ReportRunBodyLimit（256 KiB）处理。
-            return None
-        if path.startswith("/api/v1/"):
-            return _STANDARD_JSON_BODY_LIMIT_BYTES
-        return None
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        limit = self._resolve_limit(scope.get("path", ""))
-        if limit is None:
-            return await self.app(scope, receive, send)
-        if scope.get("method", "GET") in {"GET", "HEAD", "OPTIONS", "DELETE"}:
-            return await self.app(scope, receive, send)
-
-        body = bytearray()
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            body.extend(message.get("body", b""))
-            if len(body) > limit:
-                return await build_error_response(
-                    request=Request(scope),
-                    status_code=413,
-                    code="request_too_large",
-                    message="请求体超过允许大小。",
-                    retryable=False,
-                )(scope, receive, send)
-            if not message.get("more_body", False):
-                break
-
-        consumed = False
-
-        async def bounded_receive():
-            nonlocal consumed
-            if not consumed:
-                consumed = True
-                return {"type": "http.request", "body": bytes(body), "more_body": False}
-            return await receive()
-
-        return await self.app(scope, bounded_receive, send)
 
 
 def _resolve_cors_origins() -> list[str]:
@@ -117,7 +57,6 @@ def _resolve_cors_origins() -> list[str]:
 app = FastAPI(title="交通事故分析报告后端", version="0.3.14",
               lifespan=report_harness_lifespan)
 app.add_middleware(JsonRequestBodyLimit)
-app.add_middleware(ReportRunBodyLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_resolve_cors_origins(),

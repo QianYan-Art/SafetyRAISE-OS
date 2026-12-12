@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import AfterValidator, Field, field_validator
 
 from app.schemas.base import StrictModel
 
@@ -44,11 +44,24 @@ class UserModelConfigRecord(StrictModel):
     updated_at: Optional[str] = None
 
 
+def _validate_api_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if len(normalized) > 255:
+        raise ValueError("模型密钥不能超过 255 个字符。")
+    return normalized or None
+
+
+
+OptionalApiKey = Annotated[str | None, AfterValidator(_validate_api_key)]
+
+
 class UpdateUserModelConfigItem(StrictModel):
     label: ReportModelLabel
     display_name: Optional[str] = None
     base_url: Optional[str] = None
-    api_key: Optional[str] = None
+    api_key: OptionalApiKey = None
 
     @field_validator("display_name")
     @classmethod
@@ -68,16 +81,6 @@ class UpdateUserModelConfigItem(StrictModel):
         normalized = value.strip()
         if len(normalized) > 255:
             raise ValueError("模型地址不能超过 255 个字符。")
-        return normalized or None
-
-    @field_validator("api_key")
-    @classmethod
-    def _validate_api_key(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        if len(normalized) > 255:
-            raise ValueError("模型密钥不能超过 255 个字符。")
         return normalized or None
 
 
@@ -134,7 +137,7 @@ class UpdateCapabilityConfigItem(StrictModel):
     base_url: Optional[str] = None
     model_name: Optional[str] = None
     # 留空或等于打码占位 → 保留原 key；非空 → 覆盖
-    api_key: Optional[str] = None
+    api_key: OptionalApiKey = None
     params: Optional[CapabilityTuningParams] = None
 
     @field_validator("base_url")
@@ -150,16 +153,6 @@ class UpdateCapabilityConfigItem(StrictModel):
         normalized = value.strip()
         if len(normalized) > 128:
             raise ValueError("模型名称不能超过 128 个字符。")
-        return normalized or None
-
-    @field_validator("api_key")
-    @classmethod
-    def _validate_api_key(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        if len(normalized) > 255:
-            raise ValueError("模型密钥不能超过 255 个字符。")
         return normalized or None
 
 

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import Field, field_validator
+from pydantic import AfterValidator, Field, field_validator
 
 from app.schemas.base import StrictModel
 
@@ -37,19 +37,21 @@ class LoginRequest(StrictModel):
         return _validate_password_length(value, require_min=False)
 
 
+def _validate_new_username(value: str) -> str:
+    normalized = value.strip()
+    if not (4 <= len(normalized) <= 20):
+        raise ValueError("用户名长度必须在 4 到 20 个字符之间。")
+    return normalized
+
+
+NewUsername = Annotated[str, AfterValidator(_validate_new_username)]
+
+
 class RegisterRequest(StrictModel):
-    username: str
+    username: NewUsername
     password: str
     display_name: Optional[str] = None
     invite_code: Optional[str] = None
-
-    @field_validator("username")
-    @classmethod
-    def _validate_username(cls, value: str) -> str:
-        normalized = value.strip()
-        if not (4 <= len(normalized) <= 20):
-            raise ValueError("用户名长度必须在 4 到 20 个字符之间。")
-        return normalized
 
     @field_validator("password")
     @classmethod

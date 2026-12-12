@@ -8,7 +8,8 @@ from typing import Any, Optional
 import httpx
 
 from app.core.exceptions import ModelTimeoutError, ProviderError
-from app.core.model_requests import omit_explicit_token_limits
+from app.core.model_output import extract_message_text
+from app.core.model_requests import model_json_headers, omit_explicit_token_limits
 from app.core.outbound_url import (
     DEFAULT_MAX_RESPONSE_BYTES,
     create_safe_http_client,
@@ -16,8 +17,7 @@ from app.core.outbound_url import (
 )
 from app.core.settings import ReportModelSettings
 from app.providers.llm.lmstudio_compat import (
-    build_lmstudio_models_urls,
-    build_models_url,
+    health_probe_urls,
     probe_lmstudio_model,
     resolve_lmstudio_compatibility,
 )
@@ -89,10 +89,7 @@ class OpenAIVisionProvider:
                 system_prompt=system_prompt,
                 user_content=content,
             )
-            headers = {
-                "Authorization": f"Bearer {self.endpoint_api_keys[endpoint.name]}",
-                "Content-Type": "application/json",
-            }
+            headers = model_json_headers(self.endpoint_api_keys[endpoint.name])
             client = self._clients[endpoint.name]
 
             for attempt in range(1, self.config.retry.max_attempts_per_endpoint + 1):
@@ -115,7 +112,7 @@ class OpenAIVisionProvider:
                     self.last_used_endpoint_priority = endpoint.priority
                     self.last_used_endpoint_url = endpoint.url
                     self.last_used_model = model_name
-                    return self._extract_content(choices[0].get("message", {}).get("content"))
+                    return extract_message_text(choices[0].get("message", {}).get("content"))
                 except httpx.TimeoutException as exc:
                     error_message = (
                         f"视觉端点 {endpoint.name}（模型 {model_name}）第 {attempt}/"
@@ -154,8 +151,8 @@ class OpenAIVisionProvider:
 
     def health_check(self) -> bool:
         for endpoint in self.config.iter_endpoints_by_priority():
-            headers = self._build_headers(endpoint.name)
-            for url in self._health_probe_urls(endpoint):
+            headers = model_json_headers(self.endpoint_api_keys[endpoint.name])
+            for url in health_probe_urls(endpoint.url, self._lmstudio_by_endpoint[endpoint.name]):
                 try:
                     response = self._clients[endpoint.name].get(url, headers=headers)
                     response.raise_for_status()
@@ -210,21 +207,6 @@ class OpenAIVisionProvider:
             "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
         }
 
-    @staticmethod
-    def _extract_content(content: Any) -> str:
-        if isinstance(content, str):
-            return content.strip()
-        if isinstance(content, list):
-            parts: list[str] = []
-            for item in content:
-                if not isinstance(item, dict):
-                    continue
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-            return "\n".join(parts).strip()
-        return ""
-
     def _preflight_lmstudio_model_if_needed(self, endpoint, model_name: str) -> None:  # noqa: ANN001
         lmstudio = self._lmstudio_by_endpoint[endpoint.name]
         if not lmstudio.enabled:
@@ -232,7 +214,7 @@ class OpenAIVisionProvider:
 
         probe = probe_lmstudio_model(
             client=self._clients[endpoint.name],
-            headers=self._build_headers(endpoint.name),
+            headers=model_json_headers(self.endpoint_api_keys[endpoint.name]),
             chat_completions_url=lmstudio.chat_completions_url,
             model_name=model_name,
         )
@@ -262,15 +244,3 @@ class OpenAIVisionProvider:
             lmstudio.ttl_seconds,
             probe.loaded,
         )
-
-    def _health_probe_urls(self, endpoint) -> list[str]:  # noqa: ANN001
-        lmstudio = self._lmstudio_by_endpoint[endpoint.name]
-        if lmstudio.enabled:
-            return build_lmstudio_models_urls(lmstudio.chat_completions_url)
-        return [build_models_url(endpoint.url)]
-
-    def _build_headers(self, endpoint_name: str) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.endpoint_api_keys[endpoint_name]}",
-            "Content-Type": "application/json",
-        }

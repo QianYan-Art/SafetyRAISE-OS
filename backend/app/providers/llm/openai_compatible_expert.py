@@ -3,6 +3,7 @@ import logging
 
 import httpx
 
+from app.core.model_requests import model_json_headers
 from app.core.exceptions import ProviderError
 from app.core.outbound_url import (
     DEFAULT_MAX_RESPONSE_BYTES,
@@ -77,7 +78,7 @@ class OpenAICompatibleExpertProvider(BaseLLMProvider):
                 self._client,
                 "POST",
                 self._chat_completions_url,
-                headers=self._build_headers(),
+                headers=model_json_headers(self.api_key),
                 json_body=payload,
                 max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
             )
@@ -108,7 +109,7 @@ class OpenAICompatibleExpertProvider(BaseLLMProvider):
                 try:
                     response = self._client.get(
                         url,
-                        headers=self._build_headers(),
+                        headers=model_json_headers(self.api_key),
                     )
                     response.raise_for_status()
                     return True
@@ -129,19 +130,13 @@ class OpenAICompatibleExpertProvider(BaseLLMProvider):
             return
         self._warmed = self.health_check()
 
-    def _build_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
-
     def _preflight_lmstudio_model_if_needed(self) -> None:
         if not self._lmstudio.enabled:
             return
 
         probe = probe_lmstudio_model(
             client=self._client,
-            headers=self._build_headers(),
+            headers=model_json_headers(self.api_key),
             chat_completions_url=self._chat_completions_url,
             model_name=self.config.model,
         )

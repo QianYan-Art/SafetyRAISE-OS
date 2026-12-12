@@ -195,3 +195,9 @@ def is_lmstudio_model_loaded(model_entry: dict[str, Any]) -> bool:
 
     return False
 
+
+
+def health_probe_urls(endpoint_url: str, compatibility: LMStudioCompatibility) -> list[str]:
+    if compatibility.enabled:
+        return build_lmstudio_models_urls(compatibility.chat_completions_url)
+    return [build_models_url(endpoint_url)]

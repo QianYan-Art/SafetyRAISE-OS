@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.core.model_requests import model_json_headers
 from app.core.outbound_url import (
     DEFAULT_MAX_RESPONSE_BYTES,
     create_safe_http_client,
@@ -97,7 +98,7 @@ class EmbeddingClient:
                 client,
                 "POST",
                 self._build_embeddings_url(self.base_url),
-                headers=self._build_headers(),
+                headers=model_json_headers(self.api_key),
                 json_body=payload,
                 max_bytes=self.max_response_bytes,
                 enforce_ssrf=self._enforce_ssrf,
@@ -114,12 +115,6 @@ class EmbeddingClient:
                 raise ValueError("嵌入服务返回结构缺少 embedding。")
             vectors.append([float(value) for value in embedding])
         return vectors
-
-    def _build_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
 
     def _format_query(self, query: str) -> str:
         if not self.query_instruction:

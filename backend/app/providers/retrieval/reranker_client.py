@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from app.core.model_requests import model_json_headers
 from app.core.outbound_url import (
     DEFAULT_MAX_RESPONSE_BYTES,
     create_safe_http_client,
@@ -42,7 +43,7 @@ class RerankerClient:
                 client,
                 "POST",
                 self._build_rerank_url(self.base_url),
-                headers=self._build_headers(),
+                headers=model_json_headers(self.api_key),
                 json_body={
                     "model": self.model,
                     "query": query,
@@ -74,7 +75,7 @@ class RerankerClient:
     def probe(self) -> dict[str, Any]:
         response = httpx.get(
             self._build_health_url(self.base_url),
-            headers=self._build_headers(),
+            headers=model_json_headers(self.api_key),
             timeout=self.timeout_seconds,
         )
         response.raise_for_status()
@@ -84,11 +85,6 @@ class RerankerClient:
             "endpoint": self._build_rerank_url(self.base_url),
         }
 
-    def _build_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
 
     @staticmethod
     def _build_text(candidate: dict[str, Any]) -> str:
