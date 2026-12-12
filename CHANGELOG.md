@@ -4,6 +4,23 @@
 
 ## [未发布]
 
+## [0.3.15] - 2026-12-12
+
+### 改进
+
+- 优化桌面和移动端的事故工作台、登录与管理界面、深色模式、历史记录及 Markdown 表格展示。
+- 支持追加图片和视频后重新核对识别差异，优先保留已保存的人工修改。补充文字证据用于下一份报告，历史报告保持不变。
+- 报告以人、车、路、环境为分析主线，保留关键时序、证据、因果推理和责任依据，减少重复表述。
+
+### 修复
+
+- 修复材料中的占位文字可能导致提示词错位的问题，统一视觉识别重试、报告生成与审查的资料边界。
+- 统一请求体限制、模型请求校验和检索索引处理，补充边界及回归测试。
+
+### 升级提示
+
+- 更新前请等待在途报告结束。业务提示词和审查模板已调整，旧任务恢复时可能无法通过配置一致性校验。
+
 ## [0.3.14] - 2026-11-22
 
 ### 修复
@@ -198,7 +215,8 @@
 - 新增 CI（后端测试、前端测试与构建、提交历史密钥扫描）、贡献指南、安全策略与 issue / PR 模板。
 - 在 README 与 NOTICE 中说明可选视频依赖 Ultralytics YOLO 的 AGPL-3.0 许可。
 
-[未发布]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.14...HEAD
+[未发布]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.15...HEAD
+[0.3.15]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.14...v0.3.15
 [0.3.14]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.13...v0.3.14
 [0.3.13]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.12...v0.3.13
 [0.3.12]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.11...v0.3.12
