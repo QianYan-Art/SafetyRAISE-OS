@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.3.16] - 2026-12-12
+
+### 改进
+
+- 桌面和手机端将“全部资料”与“添加至”分类选择器放在同一行，空列表隐藏视图切换按钮。
+- 明确自动分类按文件类型分组，图片归入事故概况，视频归入视频。保留手动指定分类的方式。
+- 精简档案侧栏品牌区，对齐头像与账号信息，增加账号菜单展开提示。
+
 ## [0.3.15] - 2026-12-12
 
 ### 改进
@@ -215,7 +223,8 @@
 - 新增 CI（后端测试、前端测试与构建、提交历史密钥扫描）、贡献指南、安全策略与 issue / PR 模板。
 - 在 README 与 NOTICE 中说明可选视频依赖 Ultralytics YOLO 的 AGPL-3.0 许可。
 
-[未发布]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.15...HEAD
+[未发布]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.16...HEAD
+[0.3.16]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.15...v0.3.16
 [0.3.15]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.14...v0.3.15
 [0.3.14]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.13...v0.3.14
 [0.3.13]: https://github.com/QianYan-Art/SafetyRAISE-OS/compare/v0.3.12...v0.3.13
