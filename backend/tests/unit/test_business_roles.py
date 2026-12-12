@@ -98,19 +98,16 @@ def _roles(transport):
     )
 
 
-def test_legacy_rendering_preserves_first_match_and_internal_field_rules():
-    accident = {"事故标题": "中文事故", "_private": "隐藏"}
-    accident_json = json.dumps({"事故标题": "中文事故"}, ensure_ascii=False, indent=2)
-    guidance_template = f"前{GUIDANCE_ACCIDENT_PLACEHOLDER}中{GUIDANCE_ACCIDENT_PLACEHOLDER}后"
-    assert render_guidance_prompt(guidance_template, accident) == (
-        f"前{accident_json}中{GUIDANCE_ACCIDENT_PLACEHOLDER}后"
-    )
-
-    report = _prompts()["report"] + REPORT_GUIDANCE_PLACEHOLDER
-    rendered = render_report_prompt(report, accident, {"建议": "保留"}, [], [], [])
-    assert REPORT_GUIDANCE_PLACEHOLDER in rendered
-    assert rendered.count(REPORT_GUIDANCE_PLACEHOLDER) == 1
-    assert "_private" not in rendered
+def test_duplicate_slots_rejected_and_material_is_not_reinterpreted():
+    accident = {"事故标题": REPORT_INITIAL_SNIPPETS_PLACEHOLDER, "_private": "隐藏"}
+    with pytest.raises(InputValidationError):
+        render_guidance_prompt(GUIDANCE_ACCIDENT_PLACEHOLDER * 2, accident)
+    report = _prompts()["report"]
+    with pytest.raises(InputValidationError):
+        render_report_prompt(report + REPORT_GUIDANCE_PLACEHOLDER, accident, {}, [], [], [])
+    rendered = render_report_prompt(report, accident, {}, [{"text": "知识条目"}], [], [])
+    assert json.dumps(REPORT_INITIAL_SNIPPETS_PLACEHOLDER, ensure_ascii=False) in rendered
+    assert "知识条目" in rendered and "_private" not in rendered
 
 
 def test_missing_prompt_location_is_rejected():
@@ -140,7 +137,12 @@ def test_expert_uses_original_user_prompt_cleans_think_and_calls_once():
     transport = FakeTransport(_response("思考过程\n```json\n{\"建议\": \"保留\"}\n```"))
     roles = _roles(transport)
 
-    prepared = asyncio.run(roles.prepare(_snapshot()))
+    snapshot = _snapshot()
+    snapshot["supplemental_records"] = [{
+        "text": "路口陈述" + "甲" * 800 + "超长尾部", "verification_status": "disputed",
+        "audit": "内部审计",
+    }]
+    prepared = asyncio.run(roles.prepare(snapshot))
 
     assert prepared == {"guidance": {"建议": "保留"}, "knowledge": []}
     assert transport.preflight_calls == 1
@@ -154,6 +156,9 @@ def test_expert_uses_original_user_prompt_cleans_think_and_calls_once():
     assert "guidance" not in call["payload"]["messages"][0]["content"].lower()
     assert "tool_calls" not in call["payload"]["messages"][0]["content"]
     assert "需要工具时" not in call["payload"]["messages"][0]["content"]
+    materials = call["payload"]["messages"][1]["content"]
+    assert "路口陈述" in materials and "disputed" in materials and '"truncated": true' in materials
+    assert "超长尾部" not in materials and "内部审计" not in materials
     assert "专家模板" in call["payload"]["messages"][1]["content"]
     assert "不可发送" not in call["payload"]["messages"][1]["content"]
 
@@ -193,10 +198,12 @@ def test_generator_keeps_report_prompt_adds_tool_knowledge_and_quote_wire_contra
         "review_feedback": None,
     }
     _, payload = roles._payload("generator", context)
-    structured = json.loads(payload["messages"][2]["content"])
+    structured = json.loads(payload["messages"][1]["content"])
     report_prompt = payload["messages"][1]["content"]
 
-    assert "追加知识" in report_prompt
+    assert len(payload["messages"]) == 2
+    assert "追加知识" not in payload["messages"][0]["content"]
+    assert report_prompt.count("追加知识") == 1
     assert "专家意见" in report_prompt
     assert REPORT_GUIDANCE_PLACEHOLDER not in report_prompt
     assert "report_markdown必须承载原业务报告正文" in payload["messages"][0]["content"]
@@ -240,39 +247,33 @@ def test_quote_resolution_rejects_missing_and_ambiguous_references():
 
 
 def test_additional_knowledge_keeps_paginated_segments_with_page_state():
-    result = BusinessTransportRoles._additional_knowledge(
-        [
-            {
-                "name": "read_knowledge",
-                "result": {
-                    "items": [{
-                        "id": "chunk-1", "text": "前半", "text_start": 0,
-                        "text_end": 2, "text_length": 4, "text_complete": False,
-                    }],
-                    "next_cursor": "cursor-1", "truncated": True,
-                },
+    pages = [
+        {
+            "name": "read_knowledge",
+            "result": {
+                "items": [{
+                    "id": "chunk-1", "text": "前半", "text_start": 0,
+                    "text_end": 2, "text_length": 4, "text_complete": False,
+                }],
+                "next_cursor": "cursor-1", "truncated": True,
             },
-            {
-                "name": "read_knowledge",
-                "result": {
-                    "items": [{
-                        "id": "chunk-1", "text": "后半", "text_start": 2,
-                        "text_end": 4, "text_length": 4, "text_complete": True,
-                    }],
-                    "next_cursor": None, "truncated": False,
-                },
+        },
+        {
+            "name": "read_knowledge",
+            "result": {
+                "items": [{
+                    "id": "chunk-1", "text": "后半", "text_start": 2,
+                    "text_end": 4, "text_length": 4, "text_complete": True,
+                }],
+                "next_cursor": None, "truncated": False,
             },
-        ],
-        [{"id": "initial-1", "text": "首轮知识"}],
-    )
-
-    assert [item["id"] for item in result] == ["chunk-1", "chunk-1"]
-    assert [item["text"] for item in result] == ["前半", "后半"]
-    assert [item["read_page"] for item in result] == [1, 2]
-    assert result[0]["text_complete"] is False
-    assert result[0]["read_truncated"] is True
-    assert result[0]["read_next_cursor"] == "cursor-1"
-    assert result[1]["text_complete"] is True
+        },
+    ]
+    _, payload = _roles(FakeTransport(_response("{}")))._payload("generator", {
+        "instructions": "生成", "snapshot": _snapshot(), "tool_results": pages,
+        "response_schema": CandidateReport.model_json_schema(), "prepared": {"guidance": {}},
+    })
+    assert json.loads(payload["messages"][-1]["content"])["tool_results"] == pages
 
 
 def test_business_roles_use_core_quote_adapter_and_eval_compatibility():

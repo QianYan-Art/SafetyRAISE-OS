@@ -155,6 +155,7 @@ class ReportRunService:
             document["knowledge_source"] = []
             document["external_knowledge_source"] = True
         if business is not None:
+            document["expert_input_version"] = 2
             document["business_prompts"] = business.prompts()
             document["business_retrieval_policy"] = business.retrieval_policy()
         registry = self.dependencies.release_registry
@@ -238,6 +239,9 @@ class ReportRunService:
         prepared = parent.get("prepared")
         if (parent.get("session_id") != record.get("session_id")
                 or parent.get("snapshot_digest") != record.get("snapshot_digest")
+                or parent.get("expert_input_version") != record.get("expert_input_version")
+                or parent.get("policy_digest") != record.get("policy_digest")
+                or parent.get("business_prompts") != record.get("business_prompts")
                 or parent.get("endpoint_profile_digest") != record.get("endpoint_profile_digest")
                 or not isinstance(prepared, dict) or set(prepared) != {"guidance", "knowledge"}
                 or prepared["knowledge"]):
@@ -528,7 +532,7 @@ class ReportRunService:
                 self.store.assert_active(owner, run_id, token)
                 reused = self._reusable_prepared(owner, record)
                 if reused is not None:
-                    # 同一档案、同一事实快照与端点配置下，专家输入完全相同，直接沿用上一份的指导意见。
+                    # 仅在档案、事实、端点、策略及提示词合同一致时沿用指导意见。
                     prepared = reused
                     current = self.store.get(owner, run_id)
                     self.store.transition(owner, run_id, token, current["state"], {},
@@ -550,7 +554,9 @@ class ReportRunService:
                 initial_snippets = []
                 if self.dependencies.business_workflow is not None:
                     initial = await loop.initial_retrieval(
-                        self.dependencies.business_workflow.initial_query(snapshot["accident_data"]),
+                        self.dependencies.business_workflow.initial_query(
+                            snapshot["accident_data"], snapshot.get("supplemental_records", []),
+                        ),
                         record["business_retrieval_policy"]["initial_top_k"],
                     )
                     if initial.get("truncated"):

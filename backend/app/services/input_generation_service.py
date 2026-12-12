@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from app.workflow.prompt_rendering import DATA_BOUNDARY, fill_slots
 from app.core.exceptions import ConfigurationError, InputValidationError, ProviderError
 from app.core.json_parser import extract_json_from_text
 from app.core.path_guard import is_safe_path_segment
@@ -198,13 +199,14 @@ class InputGenerationService:
             key_frame_manifest=key_frame_manifest,
             combined_yolo_sources=combined_yolo_sources,
         )
-        system_prompt = self._render_generation_prompt(
+        materials = self._render_generation_prompt(
             prompt_summary,
             frame_manifest,
             grouped_materials_summary,
         )
-        system_prompt = self._augment_system_prompt_with_existing_data(system_prompt, normalized_existing)
-        user_prompt = self._build_generation_user_prompt(
+        system_prompt = DATA_BOUNDARY + "请根据材料按指定事故信息模板仅输出 JSON 对象。"
+        materials = self._augment_system_prompt_with_existing_data(materials, normalized_existing)
+        user_prompt = materials + "\n" + self._build_generation_user_prompt(
             has_images=bool(image_entries),
             has_videos=bool(video_contexts),
             has_existing_context=normalized_existing is not None,
@@ -220,6 +222,7 @@ class InputGenerationService:
         )
         generated_input, raw_response = self._parse_vision_json(
             raw_response=raw_response,
+            user_prompt=user_prompt,
             system_prompt=system_prompt,
             image_paths=image_paths_for_model,
             image_captions=image_captions,
@@ -263,7 +266,7 @@ class InputGenerationService:
             yolo_summary_preview=yolo_summary_preview,
             yolo_asset_manifest=yolo_asset_manifest,
             upload_groups=upload_group_summaries,
-            system_prompt=system_prompt,
+            system_prompt=system_prompt + "\n" + user_prompt,
             raw_response=raw_response,
         )
 
@@ -661,12 +664,7 @@ class InputGenerationService:
             INPUT_TEMPLATE_PLACEHOLDER: json.dumps(self._input_template, ensure_ascii=False, indent=2),
         }
 
-        rendered = template
-        for placeholder, value in replacements.items():
-            if placeholder not in rendered:
-                raise InputValidationError(f"事故信息生成提示词缺少占位内容: {placeholder}")
-            rendered = rendered.replace(placeholder, value, 1)
-        return rendered
+        return fill_slots(template, replacements)
 
     def _build_prompt_summary(self, yolo_summary: dict[str, Any]) -> dict[str, Any]:
         normalized_tracks = []
@@ -1443,6 +1441,7 @@ class InputGenerationService:
         self,
         raw_response: str,
         system_prompt: str,
+        user_prompt: str,
         image_paths: list[Path],
         image_captions: list[str],
     ) -> tuple[dict[str, Any], str]:
@@ -1453,7 +1452,7 @@ class InputGenerationService:
 
         repaired_raw = self.vision_provider.generate(
             system_prompt=system_prompt,
-            user_prompt=(
+            user_prompt=user_prompt + "\n" + (
                 "你刚才的输出不是合法 JSON。"
                 "请删除所有思考过程、解释、代码块和多余文字，"
                 "严格按照给定模板字段，只重新输出一个可解析的 JSON 对象。"

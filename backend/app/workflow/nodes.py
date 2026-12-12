@@ -16,14 +16,7 @@ from app.providers.llm.base import BaseLLMProvider, LLMGenerateResult, LLMToolCa
 from app.providers.retrieval.base import BaseRetriever
 from app.services.database_service import DatabaseService
 from app.workflow.prompt_rendering import (
-    GUIDANCE_ACCIDENT_PLACEHOLDER,
-    GUIDANCE_ACCIDENT_SECTION_PATTERN,
-    REPORT_ACCIDENT_ANCHOR_PLACEHOLDER,
-    REPORT_ACCIDENT_PLACEHOLDER,
-    REPORT_ADDITIONAL_SNIPPETS_PLACEHOLDER,
-    REPORT_AGENTIC_HISTORY_PLACEHOLDER,
-    REPORT_GUIDANCE_PLACEHOLDER,
-    REPORT_INITIAL_SNIPPETS_PLACEHOLDER,
+    DATA_BOUNDARY,
     render_guidance_prompt,
     render_report_prompt,
 )
@@ -79,8 +72,8 @@ class WorkflowNodes:
 
         raw = self._retry_generate(
             provider=self.expert_provider,
-            system_prompt=guidance_prompt,
-            user_prompt=user_prompt,
+            system_prompt=DATA_BOUNDARY + user_prompt,
+            user_prompt=guidance_prompt,
             stage_name="guidance",
         )
         parsed, raw = self._parse_guidance_json(raw=raw, guidance_prompt=guidance_prompt)
@@ -372,8 +365,8 @@ class WorkflowNodes:
             )
             report_raw = self._retry_generate(
                 provider=self.report_provider,
-                system_prompt=rendered_prompt,
-                user_prompt=self._build_report_execution_prompt(force_finalize=False),
+                system_prompt=DATA_BOUNDARY + self._build_report_execution_prompt(force_finalize=False),
+                user_prompt=rendered_prompt,
                 stage_name="report",
             )
             return rendered_prompt, self._resolve_final_report(report_raw), list(initial_snippets), []
@@ -416,7 +409,7 @@ class WorkflowNodes:
             additional_snippets=additional_snippets,
             agentic_rounds=agentic_rounds,
         )
-        user_prompt = self._build_report_execution_prompt(force_finalize=False)
+        user_prompt = self._build_report_execution_prompt(force_finalize=False, native=True)
         tools = self._build_report_retrieval_tools()
         agentic_cfg = self.settings.retrieval.agentic
 
@@ -424,8 +417,8 @@ class WorkflowNodes:
             self._raise_if_cancelled()
             result = self._retry_generate_with_tools(
                 provider=self.report_provider,
-                system_prompt=rendered_prompt,
-                user_prompt=user_prompt,
+                system_prompt=DATA_BOUNDARY + user_prompt,
+                user_prompt=rendered_prompt,
                 tools=tools,
                 stage_name="report_tool_call",
             )
@@ -489,7 +482,7 @@ class WorkflowNodes:
                 additional_snippets=additional_snippets,
                 agentic_rounds=agentic_rounds,
             )
-            user_prompt = self._build_report_execution_prompt(force_finalize=False)
+            user_prompt = self._build_report_execution_prompt(force_finalize=False, native=True)
 
         rendered_prompt = self._render_report_prompt(
             template=report_template,
@@ -501,8 +494,8 @@ class WorkflowNodes:
         )
         final_raw = self._retry_generate(
             provider=self.report_provider,
-            system_prompt=rendered_prompt,
-            user_prompt=self._build_report_execution_prompt(force_finalize=True),
+            system_prompt=DATA_BOUNDARY + self._build_report_execution_prompt(force_finalize=True),
+            user_prompt=rendered_prompt,
             stage_name="report",
         )
         return rendered_prompt, self._resolve_final_report(final_raw), combined_snippets, agentic_rounds
@@ -532,15 +525,12 @@ class WorkflowNodes:
             self._raise_if_cancelled()
             report_raw = self._retry_generate(
                 provider=self.report_provider,
-                system_prompt=rendered_prompt,
-                user_prompt=user_prompt,
+                system_prompt=DATA_BOUNDARY + user_prompt,
+                user_prompt=rendered_prompt,
                 stage_name="report",
             )
             action = self._parse_agentic_action(report_raw)
-            if not action:
-                return rendered_prompt, self._resolve_final_report(report_raw), combined_snippets, agentic_rounds
-
-            if action["action"] == "final":
+            if not action or action["action"] == "final":
                 return rendered_prompt, self._resolve_final_report(report_raw), combined_snippets, agentic_rounds
 
             if round_index >= agentic_cfg.max_rounds:
@@ -609,22 +599,22 @@ class WorkflowNodes:
         )
         final_raw = self._retry_generate(
             provider=self.report_provider,
-            system_prompt=rendered_prompt,
-            user_prompt=self._build_report_execution_prompt(force_finalize=True),
+            system_prompt=DATA_BOUNDARY + self._build_report_execution_prompt(force_finalize=True),
+            user_prompt=rendered_prompt,
             stage_name="report",
         )
         return rendered_prompt, self._resolve_final_report(final_raw), combined_snippets, agentic_rounds
 
-    def _build_report_execution_prompt(self, force_finalize: bool) -> str:
-        if force_finalize:
-            return "不要再申请知识库检索，也不要调用 retrieve_knowledge 工具，直接输出最终 Markdown 报告正文；请充分展开核心分析，不要写成摘要。"
-        if self._agentic_rag_enabled():
-            return (
-                "请先判断现有材料是否足够；若不足且系统提供了 retrieve_knowledge 工具，请直接调用该工具补充依据；"
-                "只有在当前环境不提供工具时，才按模板约定仅输出检索 JSON；若材料已经足够，直接输出最终 Markdown 报告正文，"
-                "并尽可能充分展开事故经过、致因分析与责任分析。"
-            )
-        return "请直接输出最终 Markdown 报告正文，并尽可能充分展开事故经过、致因分析与责任分析，不要写成摘要。"
+    def _build_report_execution_prompt(self, force_finalize: bool, *, native: bool = False) -> str:
+        if force_finalize or not self._agentic_rag_enabled():
+            return "不再检索，直接返回最终 Markdown 报告正文。证据不足时标明缺口。"
+        top_k = self.settings.retrieval.agentic.top_k_per_round
+        protocol = (
+            "需要检索时调用 retrieve_knowledge 工具。"
+            if native else
+            '需要检索时仅返回 JSON 对象 {"action":"retrieve","query":"检索词","reason":"理由","top_k":1}。'
+        )
+        return f"{protocol}每轮最多一次，top_k 为 1 到 {top_k}。材料足够时直接返回最终 Markdown 正文。"
 
     def _build_report_retrieval_tools(self) -> list[dict[str, Any]]:
         max_top_k = self.settings.retrieval.agentic.top_k_per_round
@@ -772,54 +762,10 @@ class WorkflowNodes:
             agentic_rounds,
         )
 
-    def _build_accident_anchor_summary(self, accident_data: dict[str, Any]) -> str:
-        preferred_fields = [
-            ("事故标题", ["事故标题"]),
-            ("事故类型", ["事故类型"]),
-            ("事故形态", ["事故形态"]),
-            ("事故发生时间", ["事故发生时间", "事故时间"]),
-            ("地点（包括路名，路号）", ["地点（包括路名，路号）"]),
-            ("路口路段类型", ["路口路段类型"]),
-            ("主要违法行为", ["主要违法行为"]),
-            ("事故认定原因", ["事故认定原因"]),
-            ("车辆类型", ["车辆类型"]),
-            ("伤害程度", ["伤害程度", "伤亡情况"]),
-        ]
-        summary: dict[str, Any] = {}
-        for summary_key, candidate_keys in preferred_fields:
-            for key in candidate_keys:
-                value = accident_data.get(key)
-                if isinstance(value, str) and value.strip():
-                    summary[summary_key] = value.strip()
-                    break
-
-        if not summary:
-            for key, value in accident_data.items():
-                if not isinstance(value, str) or not value.strip():
-                    continue
-                summary[key] = value.strip()
-                if len(summary) >= 8:
-                    break
-
-        if not summary:
-            summary = {"提示": "事故信息中暂无可提取的关键锚点"}
-        return json.dumps(summary, ensure_ascii=False, indent=2)
-
-    def _strip_internal_fields(self, value: Any) -> Any:
-        if isinstance(value, dict):
-            return {
-                key: self._strip_internal_fields(item)
-                for key, item in value.items()
-                if not str(key).startswith("_")
-            }
-        if isinstance(value, list):
-            return [self._strip_internal_fields(item) for item in value]
-        return value
-
     def _resolve_final_report(self, raw_text: str) -> str:
         action = self._parse_agentic_action(raw_text)
         if action is None:
-            content = sanitize_markdown_output(raw_text)
+            content = raw_text.strip()
             if not content:
                 raise WorkflowError("报告模型返回为空。")
             return content
@@ -827,7 +773,7 @@ class WorkflowNodes:
         if action["action"] != "final":
             raise WorkflowError("报告模型未产出最终报告正文。")
 
-        markdown = sanitize_markdown_output(str(action.get("report_markdown") or action.get("content") or ""))
+        markdown = str(action.get("report_markdown") or action.get("content") or "").strip()
         if not markdown:
             raise WorkflowError("报告模型 final 响应缺少 report_markdown。")
         return markdown

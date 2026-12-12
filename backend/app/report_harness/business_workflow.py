@@ -30,10 +30,18 @@ class BusinessWorkflow:
         if self.initial_top_k > self.max_total_snippets:
             raise ValueError("首轮检索不能超过总片段预算。")
 
-    def initial_query(self, accident_data: dict) -> str:
+    def initial_query(self, accident_data: dict, supplemental_records=()) -> str:
         query = HybridRetriever._build_initial_query(accident_data)
         if not query:
             raise ValueError("事故信息没有可用于首轮检索的内容。")
+        topics = ("交通信号灯", "人行横道", "让行", "超速", "能见度", "制动", "变道", "转弯", "非机动车", "追尾")
+        # 补充材料只提供检索主题，避免将原文或身份信息直接拼入查询。
+        terms = [term for term in topics if term not in query and any(
+            term in str(record.get("text", "")) for record in supplemental_records
+        )]
+        if terms:
+            suffix = " " + " ".join(terms)
+            return query[:1000 - len(suffix)] + suffix
         return query
 
     def prompts(self) -> dict[str, str]:
