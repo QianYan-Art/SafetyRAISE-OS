@@ -3,11 +3,17 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import logging
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from app.core.query_tokens import tokenize_text
 from app.core.rust_accel import load_rust_token_accel
+from app.tools.index_files import load_json, load_jsonl
+
+
+logger = logging.getLogger(__name__)
 
 
 def parse_args() -> argparse.Namespace:
@@ -17,24 +23,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rules", required=True, help="liability_rules.jsonl 路径")
     parser.add_argument("--output", required=True, help="输出 search_index.json 路径")
     return parser.parse_args()
-
-
-def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def load_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    with path.open("r", encoding="utf-8") as handle:
-        for line_no, line in enumerate(handle, start=1):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            payload = json.loads(stripped)
-            if not isinstance(payload, dict):
-                raise ValueError(f"{path}:{line_no} 不是 JSON 对象。")
-            rows.append(payload)
-    return rows
 
 
 def tokenize_many(texts: list[str]) -> list[list[str]]:
@@ -49,53 +37,13 @@ def tokenize_many(texts: list[str]) -> list[list[str]]:
                 finally:
                     rust_accel.accel_free_string(raw_ptr)
                 parsed = json.loads(raw_payload)
-                if isinstance(parsed, list):
-                    return [
-                        [str(token).strip().lower() for token in (row or []) if str(token).strip()]
-                        for row in parsed
-                    ]
-        except Exception:  # noqa: BLE001
-            pass
-    return [tokenize_text_fallback(text) for text in texts]
-
-
-def tokenize_text_fallback(text: str) -> list[str]:
-    import re
-
-    normalized = re.sub(r"\s+", " ", text).strip().lower()
-    segments = re.findall(r"[\u4e00-\u9fff]{2,}|[a-z0-9_.:/-]{2,}", normalized)
-    stop_words = {
-        "需要关注",
-        "信息不足",
-        "待核实",
-        "page",
-        "latest",
-        "报告",
-        "指出",
-        "导致",
-        "发生",
-        "需要",
-        "核对",
-        "分析",
-        "请求",
-        "检索",
-        "知识库",
-    }
-    tokens: set[str] = set()
-    for segment in segments:
-        if segment in stop_words:
-            continue
-        if all("\u4e00" <= char <= "\u9fff" for char in segment):
-            tokens.add(segment)
-            if len(segment) > 4:
-                for size in (4, 3, 2):
-                    for index in range(len(segment) - size + 1):
-                        token = segment[index : index + size]
-                        if token not in stop_words:
-                            tokens.add(token)
-        elif not segment.isdigit():
-            tokens.add(segment)
-    return sorted(token for token in tokens if len(token) >= 2)
+                if (isinstance(parsed, list) and len(parsed) == len(texts)
+                        and all(isinstance(row, list) and all(isinstance(t, str) for t in row) for row in parsed)):
+                    return [[token.strip().lower() for token in row if token.strip()] for row in parsed]
+            logger.warning("原生分词结果不完整，整批改用 Python 分词。")
+        except (ValueError, TypeError, OSError, ctypes.ArgumentError) as exc:
+            logger.warning("原生分词失败，整批改用 Python 分词。异常类型为 %s", type(exc).__name__)
+    return [sorted(tokenize_text(text)) for text in texts]
 
 
 def build_record_text(record: dict[str, Any], record_type: str) -> str:
@@ -116,7 +64,7 @@ def build_inverted_index(records: list[dict[str, Any]], record_type: str) -> dic
     inverted: dict[str, list[dict[str, Any]]] = defaultdict(list)
     identifier_key = "chunk_id" if record_type == "chunk" else "rule_id"
 
-    for record, tokens in zip(records, token_rows, strict=False):
+    for record, tokens in zip(records, token_rows, strict=True):
         record_id = str(record.get(identifier_key) or "").strip()
         if not record_id:
             continue
@@ -137,7 +85,7 @@ def build_topic_index(rules: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             continue
         topic_entry = topics.setdefault(topic_name, {"keywords": [], "rules": []})
         topic_entry["rules"].append({"rule_id": rule_id})
-        keywords = tokenize_text_fallback(topic_name)
+        keywords = sorted(tokenize_text(topic_name))
         topic_entry["keywords"] = sorted(set(topic_entry["keywords"]) | set(keywords))
     return topics
 

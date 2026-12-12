@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.exceptions import ProviderError
+from app.core.query_tokens import tokenize_text
 from app.core.rust_accel import load_rust_token_accel
 from app.providers.retrieval.base import BaseRetriever
 
@@ -381,42 +382,7 @@ class LocalJsonlRetriever(BaseRetriever):
             if rust_tokens is not None:
                 return rust_tokens
 
-        normalized = re.sub(r"\s+", " ", text).strip().lower()
-        segments = re.findall(r"[\u4e00-\u9fff]{2,}|[a-z0-9_.:/-]{2,}", normalized)
-        tokens: set[str] = set()
-        stop_words = {
-            "需要关注",
-            "信息不足",
-            "待核实",
-            "page",
-            "latest",
-            "报告",
-            "指出",
-            "导致",
-            "发生",
-            "需要",
-            "核对",
-            "分析",
-            "请求",
-            "检索",
-            "知识库",
-        }
-        for segment in segments:
-            if segment in stop_words:
-                continue
-            if re.fullmatch(r"[\u4e00-\u9fff]+", segment):
-                tokens.add(segment)
-                if len(segment) <= 4:
-                    continue
-                for size in (4, 3, 2):
-                    for idx in range(len(segment) - size + 1):
-                        token = segment[idx : idx + size]
-                        if token in stop_words:
-                            continue
-                        tokens.add(token)
-            elif not segment.isdigit():
-                tokens.add(segment)
-        return {item for item in tokens if len(item) >= 2}
+        return tokenize_text(text)
 
     @staticmethod
     def _tokenize_with_rust(rust_accel, text: str) -> set[str] | None:  # noqa: ANN001

@@ -415,3 +415,7 @@ python backend/app/tools/build_dense_index.py \
 3. Embedding 模型权重
 4. Reranker 模型权重
 5. 真实 API Key
+
+## 索引一致性检查
+
+搜索索引构建和在线稀疏检索共用 `app/core/query_tokens.py` 的 Python 分词规则。原生批量分词的返回行数或结构异常时，索引构建会记录警告并使用 Python 重新处理整批输入。两个索引构建工具共用 `app/tools/index_files.py`，独立复制脚本时须一并保留该模块。

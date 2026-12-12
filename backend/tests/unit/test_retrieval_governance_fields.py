@@ -41,3 +41,22 @@ def test_report_prompt_explains_governance_fields():
     text = (root / "config" / "report_prompt.md").read_text(encoding="utf-8")
     for field in ("effect_level", "usage_note", "jurisdiction", "effective_date", "supersedes"):
         assert f"`{field}`" in text
+
+
+def test_partial_native_batch_never_drops_index_records(monkeypatch):
+    from app.tools import build_search_index
+
+    class PartialBatch:
+        def accel_tokenize_batch(self, payload):
+            return b'[["abc"]]'
+
+        def accel_free_string(self, pointer):
+            # 本测试返回 Python 字节串，无原生内存需要释放。
+            return None
+
+    monkeypatch.setattr(build_search_index, "load_rust_token_accel", PartialBatch)
+    records = [{"chunk_id": "1", "title": "ABC"}, {"chunk_id": "2", "title": "路口标线待核实"}]
+    postings = build_search_index.build_inverted_index(records, "chunk")
+    assert [row["id"] for row in postings["abc"]] == ["1"]
+    assert [row["id"] for row in postings["路口标线"]] == ["2"]
+    assert "待核实" not in postings
